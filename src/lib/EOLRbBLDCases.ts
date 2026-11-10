@@ -193,9 +193,12 @@ const FOUR_ZERO_SUBCASES: BLDSubcaseDef[] = [
 ];
 
 // 2o/0: misoriented UF/UB, oriented UL/UR -- same-orientation top pairs are
-// opposite pairs, the mixed pair is always adjacent.
+// opposite pairs, the mixed pair is always adjacent. With both LR edges on
+// the bottom, split by the misoriented top pair's corner coloring.
 const TWO_O_ZERO_SUBCASES: BLDSubcaseDef[] = [
-    unsplit("both-bottom", "2 on bottom"),
+    ...byOppositePairColoring("both-bottom", "2 on bottom", "Misoriented", (cube) =>
+        TOP_SLOTS.find((s) => cube.eo[s] === 1)
+    ),
     ...oneTop("bottom-top-misoriented", "1 on bottom, 1 on top (misoriented)", "top LR edge"),
     ...oneTop("bottom-top-oriented", "1 on bottom, 1 on top (oriented)", "top LR edge"),
     ...twoTopOpposite("top-both-misoriented", "2 on top (both misoriented)", "top edges"),
