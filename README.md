@@ -9,6 +9,26 @@ in), shows a 3D visual of the case, and reveals optimal-or-near-optimal
 solutions on demand. Includes a per-subcase mastery checklist with progress
 tracking, saved locally in your browser.
 
+### SB Multislot
+
+A second-block trainer for Roux. First block and DR are solved and the four
+SB pieces are anywhere. The skill is picking which pair to solve first, and
+with which solution, so that the second pair comes out short (often one of
+Roux's 3-movers, including wide-move ones like `r U' R'`). After you reveal,
+it shows:
+
+- the best pair-then-pair total, compared with "greedy" (shortest first
+  pair, then the best follow-up);
+- the best routes, with the first and second parts split out and 3-movers
+  marked;
+- any shorter solves that finish both pairs at once.
+
+There are two modes: fully random states, or only states where the best
+route sets up a 3-mover. Moves are R r U M, plus F/B used as triggers
+(F' U' F, R' F R F', B U B', ...), which you can switch off. Cases are
+generated in a Web Worker. Scrambles come from min2phase, taken from
+onionhoney's repo.
+
 ## Development
 
 ```bash
@@ -32,6 +52,15 @@ npx tsx scripts/verifyBLD.ts
 Checks the BLD trainer's finer subcases (e.g. 4/0's LR edge vs. corner
 colors): the classifier's conventions, and that every subcase is generated
 and still holds after the scramble round-trip.
+
+```bash
+npx tsx scripts/verifySB.ts
+```
+
+Checks the SB multislot trainer: each scramble reproduces a first block + DR
+state with neither SB pair solved, and every listed route (and each of its
+variants) really solves both pairs without breaking first block or DR. Also
+checks that 3-mover mode only deals 3-mover setups.
 
 ## Deployment
 

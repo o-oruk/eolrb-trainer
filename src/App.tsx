@@ -4,11 +4,12 @@ import { exportBackup, importBackup } from "./lib/Backup";
 import EOLRbTrainer from "./components/EOLRbTrainer";
 import EOLRbBLDTrainer from "./components/EOLRbBLDTrainer";
 import FourCTrainer from "./components/FourCTrainer";
+import SBMultislotTrainer from "./components/SBMultislotTrainer";
 import { generateCase as generate4cCase } from "./lib/FourCGenerator";
 import { generateCase as generateMc4cCase } from "./lib/MC4CGenerator";
 import "./App.css";
 
-type Page = "eolrb" | "bld" | "4c" | "mc4c";
+type Page = "eolrb" | "bld" | "4c" | "mc4c" | "sb";
 
 const STORAGE_KEY = "trainer-active-page-v1";
 
@@ -71,6 +72,13 @@ function App() {
       >
         MC-4c
       </button>
+      <button
+        type="button"
+        className={`page-tab ${page === "sb" ? "active" : ""}`}
+        onClick={() => setPage("sb")}
+      >
+        SB Multislot
+      </button>
     </div>
   );
 
@@ -103,6 +111,7 @@ function App() {
           pageTabs={pageTabs}
         />
       )}
+      {page === "sb" && <SBMultislotTrainer pageTabs={pageTabs} />}
       {page === "mc4c" && (
         <FourCTrainer
           generateCase={generateMc4cCase}

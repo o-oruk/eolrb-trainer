@@ -1304,3 +1304,149 @@ button.picker-crumb:hover {
 .action-row.bld-action-row {
   justify-content: center;
 }
+
+/* --- SB multislot trainer --- */
+
+.sb-pill-mode {
+  width: 132px;
+}
+
+.header-actions .sb-pill-fb {
+  width: 132px;
+}
+
+.sb-solutions {
+  flex: 1 1 460px;
+  max-width: 620px;
+}
+
+.sb-loading {
+  text-transform: none;
+  letter-spacing: normal;
+  font-weight: 400;
+  opacity: 0.7;
+}
+
+.sb-summary {
+  font-size: 14px;
+  color: var(--text-h);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sb-summary-sub {
+  color: var(--text);
+  font-size: 13px;
+}
+
+.sb-save {
+  color: var(--success);
+  font-weight: 600;
+}
+
+.solutions-panel ol.sb-routes {
+  padding-left: 0;
+  list-style: none;
+  gap: 6px;
+}
+
+.solutions-panel li.sb-route {
+  font-family: inherit;
+  font-size: 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+
+.sb-route.sb-best {
+  border-color: var(--accent-border);
+  background: var(--accent-bg);
+}
+
+.sb-route-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 6px;
+}
+
+.sb-alg {
+  font-family: var(--mono);
+  font-weight: 600;
+  color: var(--text-h);
+}
+
+.sb-len {
+  color: var(--text);
+  font-size: 12px;
+}
+
+.sb-arrow {
+  color: var(--text);
+}
+
+.sb-total {
+  margin-left: auto;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.sb-pair-tag {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  border-radius: 999px;
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+}
+
+.sb-pair-F {
+  color: var(--success);
+  border-color: var(--success-border);
+}
+
+.sb-pair-B {
+  color: var(--warning);
+  border-color: var(--warning-border);
+}
+
+.sb-badge {
+  font-size: 11px;
+  font-weight: 700;
+  color: white;
+  background: var(--success);
+  border-radius: 999px;
+  padding: 1px 8px;
+}
+
+.sb-route-extra {
+  font-size: 12px;
+  color: var(--text);
+  margin-top: 2px;
+}
+
+.sb-route-extra details summary {
+  cursor: pointer;
+}
+
+.sb-route-extra ul {
+  margin: 2px 0 0;
+  padding-left: 18px;
+}
+
+.sb-route-extra li.sb-alg {
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.sb-together ul {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 14px;
+}
+
+.sb-together li {
+  font-family: inherit;
+}
