@@ -54,13 +54,13 @@ const ALLOWED_AFTER: boolean[][] = MOVESET.map((prev) =>
 // F/B only as triggers -- F' U' F, R' F R F' (sledgehammer), F R' F' R,
 // B U B', ... Unrestricted F/B finds "optimal" solves nobody would execute.
 // Rule: an F/B quarter turn opens a trigger that must be closed by its exact
-// inverse after 1-2 U/R/r moves, with no other F/B turn in between. A
-// solution can only end with no trigger open.
+// inverse after 1-3 U/R/r moves (F' R' U' R F, F R U R' F'), with no other
+// F/B turn in between. A solution can only end with no trigger open.
 //
 // Trigger state is a number: NO_TRIG, or (closing move index << 2) | moves
 // still allowed before it must close.
 const NO_TRIG = -1;
-const TRIG_GAP = 2;
+const TRIG_GAP = 3; // fits the 2 low bits of the trigger state
 const IS_FB = MOVESET.map((m) => face(m) === "F" || face(m) === "B");
 const IN_TRIG_OK = MOVESET.map((m) => ["U", "R", "r"].includes(face(m)));
 const INVERSE = MOVESET.map((m) => MI(m.endsWith("'") ? m[0] : m.endsWith("2") ? m : m + "'"));

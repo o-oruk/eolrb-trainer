@@ -25,7 +25,7 @@ it shows:
 
 There are two modes: fully random states, or only states where the best
 route sets up a 3-mover. Moves are R r U M, plus F/B used as triggers
-(F' U' F, R' F R F', B U B', ...), which you can switch off. Cases are
+(F' U' F, R' F R F', F' R' U' R F, B U B', ...), which you can switch off. Cases are
 generated in a Web Worker. Scrambles come from min2phase, taken from
 onionhoney's repo.
 
