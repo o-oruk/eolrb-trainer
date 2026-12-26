@@ -23,11 +23,20 @@ it shows:
   marked;
 - any shorter solves that finish both pairs at once.
 
-There are two modes: fully random states, or only states where the best
-route sets up a 3-mover. Moves are R r U M, plus F/B used as triggers
-(F' U' F, R' F R F', F' R' U' R F, B U B', ...), which you can switch off. Cases are
-generated in a Web Worker. Scrambles come from min2phase, taken from
-onionhoney's repo.
+The last pair uses the best insert for its case whenever one fits:
+`r U R'`, `R U' R'`, `R U R'`, `F' U' F` or `r U' R'` for the front pair, and
+`r' U' R`, `R' U2 R` (or `R' U R` when it goes straight in with no AUF),
+`R' U' R`, `f R f'` or `r' U r` for the back pair. A route only counts as
+setting up a 3-mover if its last pair is one of these, with no AUF.
+
+There are two modes: fully random states, or only states where a best route
+sets up a 3-mover. Moves are R r U M, plus F and f only as sandwiches
+(`F' U' F`, `R' F R F'`, `F' R' U' R F`, `f R f'`: the inverse comes 1-3
+moves later). You can switch F moves off. Routes never need a regrip: the
+right wrist is modelled as bottom / home / top, so R moves it up, R' moves
+it down, and R2 only goes from one end to the other. The 3D view only colours
+first-block and second-block pieces. Scrambles are short R r U M sequences
+that set up just those pieces. Cases are generated in a Web Worker.
 
 ## Development
 
@@ -57,10 +66,12 @@ and still holds after the scramble round-trip.
 npx tsx scripts/verifySB.ts
 ```
 
-Checks the SB multislot trainer: each scramble reproduces a first block + DR
-state with neither SB pair solved, and every listed route (and each of its
-variants) really solves both pairs without breaking first block or DR. Also
-checks that 3-mover mode only deals 3-mover setups.
+Checks the SB multislot trainer with checkers written separately from the
+engine: scrambles are R r U M only and leave first block + DR solved with
+neither pair in; every route and variant really solves both pairs; and the
+move rules hold (no B moves, F/f only as sandwiches, no regrips). Also checks
+that the preferred insert is used whenever one fits, and that 3-mover mode
+only deals 3-mover setups.
 
 ## Deployment
 

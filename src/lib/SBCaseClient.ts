@@ -32,7 +32,7 @@ function request(mode: SBMode, opts: AnalyzeOptions): Promise<SBCase> {
 }
 
 let prefetched: { key: string; promise: Promise<SBCase> } | null = null;
-const keyOf = (mode: SBMode, opts: AnalyzeOptions) => `${mode}:${opts.allowFB}`;
+const keyOf = (mode: SBMode, opts: AnalyzeOptions) => `${mode}:${opts.allowF}`;
 
 /** The next case for these settings, using (and then replacing) the prefetched one. */
 export function nextCase(mode: SBMode, opts: AnalyzeOptions): Promise<SBCase> {

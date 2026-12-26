@@ -1450,3 +1450,9 @@ button.picker-crumb:hover {
 .sb-together li {
   font-family: inherit;
 }
+
+.sb-insert {
+  font-size: 11px;
+  color: var(--text);
+  font-style: italic;
+}

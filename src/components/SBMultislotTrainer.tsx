@@ -5,30 +5,36 @@ import { loadRepCount, saveRepCount } from "../lib/RepCount";
 import { loadSettings, saveSettings, type Settings } from "../lib/Settings";
 import { loadJSON, saveJSON } from "../lib/Storage";
 import { colorSchemeFor, validFrontsFor, COLOR_LETTERS, COLOR_NAMES, type ColorLetter } from "../lib/ColorScheme";
-import { FaceletCube } from "../lib/CubeLib";
+import { FaceletCube, type MaskT } from "../lib/CubeLib";
 import { Face } from "../lib/Defs";
 import CubeSim from "./CubeSim";
 import "../App.css";
 
 const PAGE_ID = "sb";
-const PREFS_KEY = "eolrb-trainer-sb-multislot-v1";
+const PREFS_KEY = "eolrb-trainer-sb-multislot-v2";
+// Only FB + SB pieces (and centers) are coloured; the rest is grey.
+const VIEW_MASK = {
+    cp: [0, 0, 0, 0, 1, 1, 1, 1],
+    ep: [0, 0, 0, 0, 0, 1, 0, 1, 1, 1, 1, 1],
+    tp: [1, 1, 1, 1, 1, 1],
+} as MaskT;
 const HINT_FACES = [Face.L, Face.B, Face.D];
 const HINT_DISTANCE = 3;
 const ROUTES_SHOWN = 12;
 
-type SBPrefs = { mode: SBMode; allowFB: boolean };
-const DEFAULT_PREFS: SBPrefs = { mode: "random", allowFB: true };
+type SBPrefs = { mode: SBMode; allowF: boolean };
+const DEFAULT_PREFS: SBPrefs = { mode: "random", allowF: true };
 
 const MODE_LABEL: Record<SBMode, string> = { random: "Random states", "3mover": "3-mover setups" };
 
-// Mirrors SBMultislot's isShortSecond; kept local (like pairName) so the
-// solver itself is only bundled into the worker, not the main page.
-const isShortSecond = (c: Combo) => c.secondLen >= 1 && c.secondLen <= 3;
+// Kept local (rather than imported from SBMultislot) so the solver itself
+// is only bundled into the worker, not the main page.
 const pairName = (p: PairId) => (p === "F" ? "front" : "back");
 const pairLabel = (p: PairId) => (p === "F" ? "Front" : "Back");
 
 function RouteRow({ c, best }: { c: Combo; best: number }) {
-    const short = isShortSecond(c);
+    const ins = c.secondInsert;
+    const badge = c.setsUp ? (c.secondLen === 3 ? "3-mover" : "free pair") : null;
     return (
         <li className={`sb-route ${c.total === best ? "sb-best" : ""}`}>
             <div className="sb-route-main">
@@ -38,7 +44,8 @@ function RouteRow({ c, best }: { c: Combo; best: number }) {
                 <span className="sb-arrow">→</span>
                 <span className="sb-alg">{c.second}</span>
                 <span className="sb-len">({c.secondLen})</span>
-                {short && <span className="sb-badge">{c.secondLen === 3 ? "3-mover" : "free pair"}</span>}
+                {badge && <span className="sb-badge">{badge}</span>}
+                {ins && <span className="sb-insert">{ins.auf ? "AUF + " : ""}{ins.label}</span>}
                 <span className="sb-total">= {c.total}</span>
             </div>
             {(c.secondAlts.length > 0 || c.variants.length > 0) && (
@@ -71,7 +78,7 @@ function SBMultislotTrainer({ pageTabs }: { pageTabs: ReactNode }) {
     // an earlier request was still generating.
     const requestSeq = useRef(0);
 
-    const facelet = useMemo(() => (current ? FaceletCube.from_cubie(current.cube) : null), [current]);
+    const facelet = useMemo(() => (current ? FaceletCube.from_cubie(current.cube, VIEW_MASK) : null), [current]);
     const colorScheme = useMemo(() => colorSchemeFor(prefs.topColor, prefs.frontColor), [prefs.topColor, prefs.frontColor]);
 
     useEffect(() => saveJSON(PREFS_KEY, sbPrefs), [sbPrefs]);
@@ -81,7 +88,7 @@ function SBMultislotTrainer({ pageTabs }: { pageTabs: ReactNode }) {
     const load = (p: SBPrefs = sbPrefs) => {
         const seq = ++requestSeq.current;
         setLoading(true);
-        nextCase(p.mode, { allowFB: p.allowFB }).then((c) => {
+        nextCase(p.mode, { allowF: p.allowF }).then((c) => {
             if (seq !== requestSeq.current) return;
             setCurrent(c);
             setRevealed(false);
@@ -98,7 +105,7 @@ function SBMultislotTrainer({ pageTabs }: { pageTabs: ReactNode }) {
         load(p);
     };
     const toggleMode = () => updatePrefs({ mode: sbPrefs.mode === "random" ? "3mover" : "random" });
-    const toggleFB = () => updatePrefs({ allowFB: !sbPrefs.allowFB });
+    const toggleF = () => updatePrefs({ allowF: !sbPrefs.allowF });
 
     const nextRep = () => {
         load();
@@ -132,7 +139,7 @@ function SBMultislotTrainer({ pageTabs }: { pageTabs: ReactNode }) {
                 else setRevealed(true);
             } else if (e.code === "KeyH") toggleShowCube();
             else if (e.code === "KeyM") toggleMode();
-            else if (e.code === "KeyF") toggleFB();
+            else if (e.code === "KeyF") toggleF();
         };
         window.addEventListener("keydown", onKey);
         return () => window.removeEventListener("keydown", onKey);
@@ -152,11 +159,11 @@ function SBMultislotTrainer({ pageTabs }: { pageTabs: ReactNode }) {
                 <div className="header-actions">
                     {pageTabs}
                     <div className="tab-divider" />
-                    <button className="settings-toggle sb-pill-mode" onClick={toggleMode} title="Random: any FB + DR state. 3-mover setups: only states where the best route leaves a 3-move (or shorter) second pair.">
+                    <button className="settings-toggle sb-pill-mode" onClick={toggleMode} title="Random: any FB + DR state. 3-mover setups: only states where a best route leaves the second pair as one of the listed 3-move inserts (or a 1-2 move freebie).">
                         {MODE_LABEL[sbPrefs.mode]}
                     </button>
-                    <button className="settings-toggle sb-pill-fb" onClick={toggleFB} title="Allow F/B triggers (F' U' F, sledgehammer, B U B', ...) or R r U M only">
-                        F/B triggers: {sbPrefs.allowFB ? "on" : "off"}
+                    <button className="settings-toggle sb-pill-fb" onClick={toggleF} title="Allow F / f sandwiches (F' U' F, sledgehammer, f R f', ...) or R r U M only">
+                        F moves: {sbPrefs.allowF ? "on" : "off"}
                     </button>
                     <button className="settings-toggle pill-cube" onClick={toggleShowCube}>
                         {prefs.showCube ? "Hide cube" : "Show cube"}
@@ -171,7 +178,7 @@ function SBMultislotTrainer({ pageTabs }: { pageTabs: ReactNode }) {
                     </div>
                 </div>
                 <p className="keybind-hint">
-                    space: reveal / next case &nbsp;·&nbsp; m: mode &nbsp;·&nbsp; f: F/B triggers &nbsp;·&nbsp; h: hide cube
+                    space: reveal / next case &nbsp;·&nbsp; m: mode &nbsp;·&nbsp; f: F moves &nbsp;·&nbsp; h: hide cube
                 </p>
             </header>
 

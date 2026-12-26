@@ -1,19 +1,19 @@
 import { CubieCube, CubeUtil, Move, MoveSeq, type MaskT } from "./CubeLib";
-import { solve as min2phaseSolve } from "./min2phase/min2phase.js";
+import { rand_shuffle } from "./Math";
 
 // Second-block multislotting.
 //
 // The skill: with first block + DR done, pick WHICH pair to solve first and
 // WHICH solution to use for it so the second pair comes out short --
-// ideally one of Roux's many 3-movers (R U R', r U' R', F' U' F, ...).
+// ideally one of Roux's many 3-movers (R U R', r U' R', F' U' F, f R f', ...).
 //
 // Approach: walk first-pair solutions for both pairs and, for the state each
 // leaves, look up the optimal solve of the other pair; rank by total. Good
 // first pairs are often 3-4 moves longer than the pair's own optimum, so the
 // walk is bounded by the TOTAL rather than by first-pair length (see
-// walkFirstPairs). The search only looks at the 9 pieces that matter (FB's 2
-// corners + 2 side edges, DR, and the 4 SB pieces), using tiny per-piece
-// move tables.
+// walkFirstPairs). The search only looks at the 10 pieces that matter (FB's
+// 2 corners + 3 edges, DR, and the 4 SB pieces), using tiny per-piece move
+// tables.
 
 // ---- moveset & move ordering -------------------------------------------
 
@@ -23,7 +23,7 @@ export const MOVESET = [
     "r", "r'", "r2",
     "M", "M'", "M2",
     "F", "F'",
-    "B", "B'",
+    "f", "f'",
 ] as const;
 
 const NM = MOVESET.length;
@@ -35,7 +35,7 @@ const MI = (name: string) => MOVESET.indexOf(name as (typeof MOVESET)[number]);
 //  - R/r/M all turn about the same axis and commute, and r = R M'. Allowed
 //    x-axis runs are a single R, r or M, or R followed by an M that doesn't
 //    merge with it into an r. (Same convention as onionhoney's solver.)
-//  - F and B commute: F then B is allowed, B then F isn't.
+//  - F and f never follow each other (they only appear as sandwiches, below).
 const ALLOWED_AFTER: boolean[][] = MOVESET.map((prev) =>
     MOVESET.map((next) => {
         const p = face(prev), n = face(next);
@@ -46,38 +46,62 @@ const ALLOWED_AFTER: boolean[][] = MOVESET.map((prev) =>
             if (n === "M") return !["R M'", "R2 M2", "R' M"].includes(prev + " " + next); // = r, r2, r'
             return true;
         }
-        if (p === "B" && n === "F") return false;
+        if ((p === "F" || p === "f") && (n === "F" || n === "f")) return false;
         return true;
     })
 );
 
-// F/B only as triggers -- F' U' F, R' F R F' (sledgehammer), F R' F' R,
-// B U B', ... Unrestricted F/B finds "optimal" solves nobody would execute.
-// Rule: an F/B quarter turn opens a trigger that must be closed by its exact
-// inverse after 1-3 U/R/r moves (F' R' U' R F, F R U R' F'), with no other
-// F/B turn in between. A solution can only end with no trigger open.
+// F and f only as sandwiches: F' U' F, R' F R F' (sledgehammer), F R' F' R,
+// F' R' U' R F, f R f', ... Unrestricted F finds "optimal" solves nobody
+// would execute. Rule: an F/f quarter turn must be undone by its exact
+// inverse after 1-3 moves, with no other F/f turn in between. Inside an F
+// sandwich: U, R, r. Inside an f sandwich: U, R only -- f moves the L and R
+// centers, and an r inside would leave them displaced. A solution can only
+// end with no sandwich open.
 //
-// Trigger state is a number: NO_TRIG, or (closing move index << 2) | moves
+// Sandwich state is a number: NO_TRIG, or (closing move index << 2) | moves
 // still allowed before it must close.
 const NO_TRIG = -1;
-const TRIG_GAP = 3; // fits the 2 low bits of the trigger state
-const IS_FB = MOVESET.map((m) => face(m) === "F" || face(m) === "B");
-const IN_TRIG_OK = MOVESET.map((m) => ["U", "R", "r"].includes(face(m)));
-const INVERSE = MOVESET.map((m) => MI(m.endsWith("'") ? m[0] : m.endsWith("2") ? m : m + "'"));
+const TRIG_GAP = 3; // fits the 2 low bits of the sandwich state
+const IS_F = MOVESET.map((m) => face(m) === "F" || face(m) === "f");
+const IN_F_OK = MOVESET.map((m) => ["U", "R", "r"].includes(face(m)));
+const IN_WIDE_F_OK = MOVESET.map((m) => ["U", "R"].includes(face(m)));
+const INVERSE = MOVESET.map((m) => MI(m.endsWith("'") ? m.slice(0, -1) : m.endsWith("2") ? m : m + "'"));
+
+// No regrips. The right wrist is modelled as three positions -- thumb on the
+// bottom, home, thumb on top. R / r move it one step up (impossible from
+// the top), R' / r' one step down (impossible from the bottom), and R2 / r2
+// swing it from one end to the other (only from the bottom or the top). U,
+// M and F turns don't move it. Each part (first pair, second pair) can start
+// from any position, so only the set of positions still possible is kept:
+// bit 0 = bottom, 1 = home, 2 = top. An empty set means a regrip.
+const WRIST_ANY = 0b111;
+const WRIST_KIND = MOVESET.map((m) => (m[0] === "R" || m[0] === "r" ? (m.endsWith("'") ? -1 : m.endsWith("2") ? 2 : 1) : 0));
+
+function wristAfter(w: number, mi: number): number {
+    switch (WRIST_KIND[mi]) {
+        case 1: return (w & 0b011) << 1;
+        case -1: return (w & 0b110) >> 1;
+        case 2: return ((w & 0b001) << 2) | ((w & 0b100) >> 2);
+        default: return w;
+    }
+}
 
 // Off: R r U M only.
-let allowFB = true;
+let allowF = true;
 
-function canPlay(last: number, trig: number, mi: number): boolean {
+function canPlay(last: number, trig: number, wrist: number, mi: number): boolean {
     if (last >= 0 && !ALLOWED_AFTER[last][mi]) return false;
-    if (!allowFB && IS_FB[mi]) return false;
+    if (!allowF && IS_F[mi]) return false;
+    if (wristAfter(wrist, mi) === 0) return false;
     if (trig === NO_TRIG) return true;
-    if (mi === trig >> 2) return true;
-    return (trig & 3) > 0 && IN_TRIG_OK[mi];
+    const close = trig >> 2;
+    if (mi === close) return true;
+    return (trig & 3) > 0 && (face(MOVESET[close]) === "f" ? IN_WIDE_F_OK : IN_F_OK)[mi];
 }
 
 function trigAfter(trig: number, mi: number): number {
-    if (trig === NO_TRIG) return IS_FB[mi] ? (INVERSE[mi] << 2) | TRIG_GAP : NO_TRIG;
+    if (trig === NO_TRIG) return IS_F[mi] ? (INVERSE[mi] << 2) | TRIG_GAP : NO_TRIG;
     if (mi === trig >> 2) return NO_TRIG;
     return trig - 1;
 }
@@ -124,11 +148,12 @@ function buildTable(kind: "c" | "e"): Int8Array {
 
 // Tracked pieces, in state-array order.
 // Corners 4 (DLF), 5 (DLB) = FB; 6 (DRB), 7 (DFR) = SB.
-// Edges 8 (FL), 9 (BL) = FB; 7 (DR); 10 (BR), 11 (FR) = SB.
-// (DL, edge 5, never moves under this moveset, so it needn't be tracked.)
-const C4 = 0, C5 = 1, C6 = 2, C7 = 3, E7 = 4, E8 = 5, E9 = 6, E10 = 7, E11 = 8;
-const IS_CORNER = [true, true, true, true, false, false, false, false, false];
-const CUBIE = [4, 5, 6, 7, 7, 8, 9, 10, 11];
+// Edges 5 (DL), 8 (FL), 9 (BL) = FB; 7 (DR); 10 (BR), 11 (FR) = SB.
+// (DL only moves inside an f sandwich.)
+const C4 = 0, C5 = 1, C6 = 2, C7 = 3, E5 = 4, E7 = 5, E8 = 6, E9 = 7, E10 = 8, E11 = 9;
+const NP = 10;
+const IS_CORNER = [true, true, true, true, false, false, false, false, false, false];
+const CUBIE = [4, 5, 6, 7, 5, 7, 8, 9, 10, 11];
 const SOLVED_STATE = CUBIE.map((c, i) => (IS_CORNER[i] ? c * 3 : c * 2));
 
 export type State = number[];
@@ -138,8 +163,8 @@ let pairTable: { F: Uint8Array; B: Uint8Array };
 let fbTable: Uint8Array;
 
 function applyMove(s: State, mi: number): State {
-    const out = new Array(9);
-    for (let i = 0; i < 9; i++) out[i] = (IS_CORNER[i] ? cTable : eTable)[mi * 24 + s[i]];
+    const out = new Array(NP);
+    for (let i = 0; i < NP; i++) out[i] = (IS_CORNER[i] ? cTable : eTable)[mi * 24 + s[i]];
     return out;
 }
 
@@ -217,8 +242,9 @@ export function init() {
     if (initialized) return;
     cTable = buildTable("c");
     eTable = buildTable("e");
-    // Each table only keys on its own pieces. Built with F/B unrestricted,
-    // so they're lower bounds for the trigger-restricted search too.
+    // Each table only keys on its own pieces. Built with F/f unrestricted
+    // and no regrip rule, so they're lower bounds for the restricted search.
+    // (The FB table leaves out DL, which fbDone checks on its own.)
     pairTable = { F: bfs(24 ** 3, (s) => pairIndex(s, "F")), B: bfs(24 ** 3, (s) => pairIndex(s, "B")) };
     fbTable = bfs(24 ** 4, fbIndex);
     sbTable = buildSbTable();
@@ -226,7 +252,7 @@ export function init() {
 }
 
 const pairDone = (s: State, p: PairId) => pairTable[p][pairIndex(s, p)] === 0;
-const fbDone = (s: State) => fbTable[fbIndex(s)] === 0;
+const fbDone = (s: State) => fbTable[fbIndex(s)] === 0 && s[E5] === SOLVED_STATE[E5];
 const bothLowerBound = (s: State) => Math.max(sbTable[sbIndex(s)], fbTable[fbIndex(s)]);
 
 // ---- searches ----------------------------------------------------------
@@ -248,7 +274,7 @@ function walkFirstPairs(
 ) {
     const tp = pairTable[p];
     const path: number[] = [];
-    function dfs(s: State, depth: number, last: number, trig: number) {
+    function dfs(s: State, depth: number, last: number, trig: number, wrist: number) {
         if (depth > 0 && trig === NO_TRIG && pairDone(s, p) && fbDone(s)) {
             onSolution(path, s);
             return;
@@ -257,51 +283,116 @@ function walkFirstPairs(
         if (depth + hp > firstMax) return;
         if (depth + Math.max(hp, sbTable[sbIndex(s)]) > bound) return;
         for (let mi = 0; mi < NM; mi++) {
-            if (!canPlay(last, trig, mi)) continue;
+            if (!canPlay(last, trig, wrist, mi)) continue;
             path.push(mi);
-            dfs(applyMove(s, mi), depth + 1, mi, trigAfter(trig, mi));
+            dfs(applyMove(s, mi), depth + 1, mi, trigAfter(trig, mi), wristAfter(wrist, mi));
             path.pop();
         }
     }
-    dfs(start, 0, -1, NO_TRIG);
+    dfs(start, 0, -1, NO_TRIG, WRIST_ANY);
 }
 
-/** Optimal solutions (up to `cap`) for the whole SB from `start`. */
-function solveBoth(start: State, cap: number, maxLen = 16): number[][] {
+/**
+ * Solutions (up to `cap`) for the whole SB from `start`, at the shortest
+ * length that has any -- or, with `minLen`, the shortest length >= minLen.
+ * `scramble` mode searches R r U M only, with no regrip rule.
+ */
+function solveBoth(start: State, cap: number, opts: { minLen?: number; scramble?: boolean } = {}, maxLen = 18): number[][] {
     const out: number[][] = [];
     const path: number[] = [];
-    function dfs(s: State, depth: number, limit: number, last: number, trig: number) {
+    const order = [...Array(NM).keys()].filter((mi) => !(opts.scramble && IS_F[mi]));
+    if (opts.scramble) rand_shuffle(order);
+    function dfs(s: State, depth: number, limit: number, last: number, trig: number, wrist: number) {
         if (out.length >= cap) return;
         const h = bothLowerBound(s);
-        if (h === 0 && trig === NO_TRIG) {
+        if (h === 0 && trig === NO_TRIG && fbDone(s)) {
             if (depth === limit) out.push([...path]);
             return;
         }
         if (depth + Math.max(h, trig === NO_TRIG ? 0 : 1) > limit) return;
-        for (let mi = 0; mi < NM; mi++) {
-            if (!canPlay(last, trig, mi)) continue;
+        for (const mi of order) {
+            if (!canPlay(last, trig, opts.scramble ? WRIST_ANY : wrist, mi)) continue;
             path.push(mi);
-            dfs(applyMove(s, mi), depth + 1, limit, mi, trigAfter(trig, mi));
+            dfs(applyMove(s, mi), depth + 1, limit, mi, trigAfter(trig, mi), opts.scramble ? WRIST_ANY : wristAfter(wrist, mi));
             path.pop();
         }
     }
-    for (let limit = 0; limit <= maxLen && out.length === 0; limit++) dfs(start, 0, limit, -1, NO_TRIG);
+    for (let limit = opts.minLen ?? 0; limit <= maxLen && out.length === 0; limit++) {
+        dfs(start, 0, limit, -1, NO_TRIG, WRIST_ANY);
+    }
     return out;
+}
+
+// The last pair doesn't set anything up, so it's solved with the best
+// insert for its case where one fits -- several 3-movers can solve the same
+// case, and some are better than others. In preference order per pair. For
+// a built, oriented back pair R' U2 R beats R' U R, so with an AUF needed it
+// wins; R' U R only when it goes in directly with no AUF.
+export const INSERTS: Record<PairId, { alg: string; label: string }[]> = {
+    F: [
+        { alg: "r U R'", label: "built, misoriented" },
+        { alg: "R U' R'", label: "built, oriented" },
+        { alg: "R U R'", label: "split, oriented" },
+        { alg: "F' U' F", label: "split, misoriented" },
+        { alg: "r U' R'", label: "edge in DF, corner on top" },
+    ],
+    B: [
+        { alg: "r' U' R", label: "built, misoriented" },
+        { alg: "R' U2 R", label: "built, oriented" },
+        { alg: "R' U R", label: "built, oriented" },
+        { alg: "R' U' R", label: "split, oriented" },
+        { alg: "f R f'", label: "split, misoriented" },
+        { alg: "r' U r", label: "edge in DB, corner on top" },
+    ],
+};
+
+export type Insert = { label: string; auf: string }; // auf: "" or the U turn before it
+
+type Second = { moves: string; len: number; insert: Insert | null; alts: string[] };
+
+const algMoves = (alg: string) => alg.split(" ").filter(Boolean).map(MI);
+
+function solvesAll(s: State, mis: number[]): boolean {
+    for (const mi of mis) s = applyMove(s, mi);
+    return pairDone(s, "F") && pairDone(s, "B") && fbDone(s);
 }
 
 // Second-pair solves only depend on where the second pair's two pieces sit
 // (everything else is solved by then), so they're memoized by that.
-const secondPairMemo = new Map<number, number[][]>();
-function secondFor(s: State, q: PairId): number[][] {
-    if (pairDone(s, q)) return [[]];
+const secondPairMemo = new Map<number, Second>();
+function secondFor(s: State, q: PairId): Second {
+    if (pairDone(s, q)) return { moves: "", len: 0, insert: null, alts: [] };
     const [c, e] = PAIR_IDX[q];
-    const key = (allowFB ? 2000 : 0) + (q === "F" ? 0 : 1000) + s[c] * 24 + s[e];
-    let sols = secondPairMemo.get(key);
-    if (!sols) {
-        sols = solveBoth(s, 4);
-        secondPairMemo.set(key, sols);
+    const key = (allowF ? 2000 : 0) + (q === "F" ? 0 : 1000) + s[c] * 24 + s[e];
+    const hit = secondPairMemo.get(key);
+    if (hit) return hit;
+
+    const sols = solveBoth(s, 8).map(toAlg);
+    const len = algMoves(sols[0]).length;
+    let pick: { moves: string; insert: Insert } | null = null;
+    const inserts = INSERTS[q].filter((ins) => allowF || !/[Ff]/.test(ins.alg));
+    // Straight in first, then with an AUF -- only at the optimal length.
+    for (const auf of ["", "U", "U'", "U2"]) {
+        for (const ins of inserts) {
+            const moves = (auf ? auf + " " : "") + ins.alg;
+            const mis = algMoves(moves);
+            if (mis.length === len && solvesAll(s, mis)) {
+                pick = { moves, insert: { label: ins.label, auf } };
+                break;
+            }
+        }
+        if (pick) break;
     }
-    return sols;
+    const main = pick ? pick.moves : sols[0];
+    const result: Second = {
+        moves: main,
+        len,
+        insert: pick ? pick.insert : null,
+        // With a named insert the alternatives are just noise.
+        alts: pick ? [] : sols.filter((x) => x !== main).slice(0, 3),
+    };
+    secondPairMemo.set(key, result);
+    return result;
 }
 
 // ---- analysis ----------------------------------------------------------
@@ -310,9 +401,13 @@ export type Combo = {
     firstPair: PairId;
     first: string;
     firstLen: number;
-    second: string; // optimal second-pair solve
-    secondAlts: string[]; // other optimal second-pair solves
+    second: string; // optimal second-pair solve, using the preferred insert if one fits
+    secondInsert: Insert | null; // which insert that is
+    secondAlts: string[]; // other optimal second-pair solves (when no insert fits)
     secondLen: number;
+    // The route sets up the second pair: one of the INSERTS straight in (no
+    // AUF), or a 1-2 move freebie.
+    setsUp: boolean;
     total: number;
     // Same route with different R/r choices or extra M turns ("first | second").
     variants: string[];
@@ -333,7 +428,7 @@ export type Analysis = {
     greedy: { pair: PairId; minTotal: number; maxTotal: number }[];
 };
 
-const fbCount = (alg: string) => (alg.match(/[FB]/g) ?? []).length;
+const fbCount = (alg: string) => (alg.match(/[Ff]/g) ?? []).length;
 const toAlg = (mis: number[]) => mis.map((mi) => MOVESET[mi]).join(" ");
 
 export const SHOW_WITHIN = 1;
@@ -376,15 +471,15 @@ function firstPairOptimum(start: State, p: PairId): number {
     }
 }
 
-export type AnalyzeOptions = { allowFB: boolean };
+export type AnalyzeOptions = { allowF: boolean };
 
-export function analyze(start: State, opts: AnalyzeOptions = { allowFB: true }): Analysis {
+export function analyze(start: State, opts: AnalyzeOptions = { allowF: true }): Analysis {
     init();
-    allowFB = opts.allowFB;
+    allowF = opts.allowF;
     const pairs: PairId[] = ["F", "B"];
     const pairOpt = { F: firstPairOptimum(start, "F"), B: firstPairOptimum(start, "B") };
 
-    const totalFor = (p: PairId, seq: number[], s: State) => seq.length + secondFor(s, OTHER[p])[0].length;
+    const totalFor = (p: PairId, seq: number[], s: State) => seq.length + secondFor(s, OTHER[p]).len;
     const reaches = (bound: number) => {
         let ok = false;
         for (const p of pairs) {
@@ -419,25 +514,28 @@ export function analyze(start: State, opts: AnalyzeOptions = { allowFB: true }):
                 return;
             }
             const sec = secondFor(s, q);
-            const total = seq.length + sec[0].length;
+            const total = seq.length + sec.len;
             if (total > showBound) return;
             combos.push({
                 variants: [],
                 firstPair: p,
                 first: toAlg(seq),
                 firstLen: seq.length,
-                second: toAlg(sec[0]),
-                secondAlts: sec.slice(1).map(toAlg),
-                secondLen: sec[0].length,
+                second: sec.moves,
+                secondInsert: sec.insert,
+                secondAlts: sec.alts,
+                secondLen: sec.len,
+                setsUp: sec.len <= 2 || (sec.len === 3 && sec.insert !== null && sec.insert.auf === ""),
                 total,
             });
         });
     }
-    // Same total: show 3-mover (or shorter) follow-ups first.
-    // Same total: 3-mover (or shorter) follow-ups first, then fewer F/B turns.
+    // Same total: set-up second pairs first, then named inserts, then fewer
+    // F/f turns.
     combos.sort((a, b) =>
         a.total - b.total ||
-        Number(isShortSecond(b)) - Number(isShortSecond(a)) ||
+        Number(b.setsUp) - Number(a.setsUp) ||
+        Number(b.secondInsert !== null) - Number(a.secondInsert !== null) ||
         fbCount(a.first + " " + a.second) - fbCount(b.first + " " + b.second) ||
         a.firstLen - b.firstLen ||
         sliceCount(a.first + " " + a.second) - sliceCount(b.first + " " + b.second));
@@ -455,12 +553,9 @@ export function analyze(start: State, opts: AnalyzeOptions = { allowFB: true }):
     return { pairOpt, best, combos, together: together.slice(0, 5), greedy };
 }
 
-/** Second pair length that counts as a "3-mover" setup (1-2 are freebies). */
-export const isShortSecond = (c: Combo) => c.secondLen >= 1 && c.secondLen <= 3;
-
-/** True when some best-total route leaves a 3-move-or-shorter second pair. */
+/** True when some best-total route sets up the second pair (see Combo.setsUp). */
 export function setsUp3Mover(a: Analysis): boolean {
-    return a.combos.some((c) => c.total === a.best && isShortSecond(c));
+    return a.combos.some((c) => c.total === a.best && c.setsUp);
 }
 
 // ---- case generation ---------------------------------------------------
@@ -488,44 +583,42 @@ export function stateOf(cube: CubieCube): State {
     });
 }
 
-// min2phase numbers pieces cstimer's way (URF first) rather than this cube
-// library's (UFL first); orientations agree. Index i here is CS_C[i] / CS_E[i]
-// there.
-const CS_C = [1, 2, 3, 0, 5, 6, 7, 4];
-const CS_E = [1, 2, 3, 0, 5, 6, 7, 4, 9, 10, 11, 8];
-
-function scrambleFor(cube: CubieCube): string {
-    const cp = Array(8), co = Array(8), ep = Array(12), eo = Array(12);
-    for (let i = 0; i < 8; i++) {
-        cp[CS_C[i]] = CS_C[cube.cp[i]];
-        co[CS_C[i]] = cube.co[i];
+// Only the SB pieces matter, so the scramble is a short R r U M sequence
+// rather than a full-cube one: the inverse of an SB solve one or two moves
+// longer than optimal (randomized, so it isn't just the best route
+// backwards), then an M turn to put the centers back, which also moves any
+// SB piece sitting in the M slice -- so the case is whatever that produces.
+function scrambleFor(s: State): string {
+    const opt = solveBoth(s, 1, { scramble: true })[0].length;
+    const pool = solveBoth(s, 40, { scramble: true, minLen: opt + 1 + Math.floor(Math.random() * 2) });
+    const sol = pool.length > 0 ? pool[Math.floor(Math.random() * pool.length)] : solveBoth(s, 1, { scramble: true })[0];
+    const body = new MoveSeq(toAlg(sol)).inv().toString().trim();
+    const cube = new CubieCube().apply(body);
+    const fix = ["", "M", "M'", "M2"].find((m) => cube.apply(m).tp[0] === 0) ?? "";
+    if (!fix) return body;
+    // Merge with a trailing M turn rather than writing e.g. "M2 M'".
+    const ms = body.split(" ");
+    const quarter = (m: string) => (m.endsWith("2") ? 2 : m.endsWith("'") ? 3 : 1);
+    if (ms[ms.length - 1][0] === "M") {
+        const q = (quarter(ms.pop()!) + quarter(fix)) % 4;
+        if (q) ms.push(["", "M", "M2", "M'"][q]);
+        return ms.join(" ");
     }
-    for (let i = 0; i < 12; i++) {
-        ep[CS_E[i]] = CS_E[cube.ep[i]];
-        eo[CS_E[i]] = cube.eo[i];
-    }
-    // With that mapping, what it returns is a scramble that reaches the
-    // state (checked by scripts/verifySB.ts).
-    return new MoveSeq(min2phaseSolve({ cp, co, ep, eo }).trim()).toString().trim();
+    return `${body} ${fix}`;
 }
 
-export function generateCase(mode: SBMode, opts: AnalyzeOptions = { allowFB: true }, maxTries = 80): SBCase {
+export function generateCase(mode: SBMode, opts: AnalyzeOptions = { allowF: true }, maxTries = 80): SBCase {
     init();
-    let pick: { cube: CubieCube; analysis: Analysis } | null = null;
+    let pick: SBCase | null = null;
     for (let i = 0; i < maxTries; i++) {
-        const cube = CubeUtil.get_random_with_mask(FBDR_MASK);
+        const scramble = scrambleFor(stateOf(CubeUtil.get_random_with_mask(FBDR_MASK)));
+        const cube = new CubieCube().apply(scramble);
         const s = stateOf(cube);
         // A pair that's already in isn't a multislot case.
         if (pairDone(s, "F") || pairDone(s, "B")) continue;
         const analysis = analyze(s, opts);
-        pick = { cube, analysis };
+        pick = { cube, scramble, analysis };
         if (mode === "random" || setsUp3Mover(analysis)) break;
     }
-    const scramble = scrambleFor(pick!.cube);
-    // The shown cube is derived from the scramble itself, like the other
-    // trainers. It's the same state, so the analysis normally carries over.
-    const cube = new CubieCube().apply(scramble);
-    const s = stateOf(cube), s0 = stateOf(pick!.cube);
-    const same = s.every((v, i) => v === s0[i]);
-    return { cube, scramble, analysis: same ? pick!.analysis : analyze(s, opts) };
+    return pick!;
 }
