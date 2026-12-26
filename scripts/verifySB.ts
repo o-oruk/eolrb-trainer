@@ -6,9 +6,12 @@ import { generateCase, init, setsUp3Mover, INSERTS, type Combo } from "../src/li
 //  - the scramble is R r U M only and gives FB + DR solved, no pair in;
 //  - every listed route (and variant) solves both pairs with FB + DR intact,
 //    and its first part really solves its pair;
-//  - no B moves; F / f only as sandwiches (X ... X', 1-3 moves inside;
-//    U R r inside F, U R inside f);
-//  - no regrips (right wrist: bottom / home / top), checked per part;
+//  - no B moves; F only as F ... F' sandwiches (1-3 of U R r inside); f only
+//    as exactly f R f';
+//  - starts in home grip and never regrips (right wrist: bottom / home /
+//    top), across the whole route;
+//  - totals count executed moves: the claimed boundary cancellation matches
+//    a brute-force search for the shortest equivalent of the boundary run;
 //  - the second pair uses the preferred insert whenever one fits at the
 //    optimal length; 3-mover mode only deals 3-mover setups.
 //
@@ -28,9 +31,14 @@ function sandwichOk(alg: string): boolean {
     if (m[0] === "B") return false;
     if (m[0] !== "F" && m[0] !== "f") continue;
     if (m.endsWith("2")) return false;
+    if (m[0] === "f") {
+      if (m !== "f" || ms[i + 1] !== "R" || ms[i + 2] !== "f'") return false;
+      i += 2;
+      continue;
+    }
     const inv = m.endsWith("'") ? m.slice(0, -1) : m + "'";
     let j = i + 1;
-    const inside = m[0] === "f" ? ["U", "R"] : ["U", "R", "r"];
+    const inside = ["U", "R", "r"];
     while (j < ms.length && ms[j] !== inv) {
       if (!inside.includes(ms[j][0])) return false;
       j++;
@@ -42,8 +50,8 @@ function sandwichOk(alg: string): boolean {
 }
 
 function noRegrip(alg: string): boolean {
-  // Try each starting wrist position: 0 bottom, 1 home, 2 top.
-  return [0, 1, 2].some((start) => {
+  // Wrist: 0 bottom, 1 home, 2 top; every solve starts from home.
+  return [1].some((start) => {
     let w = start;
     for (const m of moves(alg)) {
       if (m[0] !== "R" && m[0] !== "r") continue;
@@ -65,7 +73,32 @@ const fail = (msg: string, extra?: unknown) => { fails++; if (fails < 15) consol
 // Unit checks of the checkers against the user's examples.
 if (noRegrip("R2 U2 R2 U' R' U' R2")) fail("regrip checker accepts R2 U2 R2 U' R' U' R2");
 if (!noRegrip("R U2 R2' U2 R".replace("R2'", "R2"))) fail("regrip checker rejects R U2 R2 U2 R");
-if (!sandwichOk("F' R' U' R F") || !sandwichOk("f R f'") || sandwichOk("F R U R' U' F'") || sandwichOk("B U B'")) fail("sandwich checker");
+if (!sandwichOk("F' R' U' R F") || !sandwichOk("f R f'") || sandwichOk("F R U R' U' F'") || sandwichOk("B U B'") ||
+    sandwichOk("f U f'") || sandwichOk("f' R' f") || sandwichOk("f R U f'")) fail("sandwich checker");
+if (noRegrip("R2 U2 R U R U R2") || !noRegrip("R U2 R2 U2 R") || !noRegrip("R' U' R")) fail("grip checker");
+
+// Shortest number of moves with the same cube effect as `run` (0, 1 or 2).
+const ALL = ["U", "R", "r", "M", "F", "f", "S"].flatMap((b) => [b, b + "'", b + "2"]);
+const same = (x: CubieCube, y: CubieCube) => ["cp", "co", "ep", "eo", "tp"].every((k) => (x as any)[k].join() === (y as any)[k].join());
+function shortestEquivalent(run: string): number {
+  const target = new CubieCube().apply(run);
+  if (same(target, new CubieCube())) return 0;
+  for (const a of ALL) if (same(new CubieCube().apply(a), target)) return 1;
+  for (const a of ALL) for (const b of ALL) if (same(new CubieCube().apply(a + " " + b), target)) return 2;
+  return 3;
+}
+const axis = (m: string) => (m[0] === "U" ? "y" : "RrM".includes(m[0]) ? "x" : "z");
+function boundarySaved(first: string, second: string): number {
+  const f = moves(first), s = moves(second);
+  if (!f.length || !s.length || axis(f[f.length - 1]) !== axis(s[0])) return 0;
+  const ax = axis(s[0]);
+  let i = f.length; while (i > 0 && axis(f[i - 1]) === ax) i--;
+  let j = 0; while (j < s.length && axis(s[j]) === ax) j++;
+  const run = [...f.slice(i), ...s.slice(0, j)];
+  if (run.some((m) => m[0] === "f")) return 0; // F vs f doesn't count as cancelling
+  return run.length - shortestEquivalent(run.join(" "));
+}
+let cancelsSeen = 0;
 
 const times: number[] = [];
 const N = 60;
@@ -92,7 +125,14 @@ for (let i = 0; i < N; i++) {
     for (const part of [first, second]) {
       if (!sandwichOk(part)) return fail("F/B rule broken", part);
       if (!allowF && /[Ff]/.test(part)) return fail("F used with F moves off", part);
-      if (!noRegrip(part)) return fail("regrip", part);
+    }
+    if (!noRegrip(first + " " + second)) return fail("regrip / not from home grip", first + " | " + second);
+    const saved = boundarySaved(first, second);
+    if (saved >= moves(first).length + moves(second).length) return fail("annihilating boundary", k);
+    if (first === k.first && second === k.second) {
+      if ((k.cancel?.saved ?? 0) !== saved) return fail("cancellation mismatch", { k, saved });
+      if (k.total !== k.firstLen + k.secondLen - saved) return fail("total isn't executed count", k);
+      if (saved > 0) cancelsSeen++;
     }
   };
   for (const k of a.combos) {
@@ -100,19 +140,23 @@ for (let i = 0; i < N; i++) {
     for (const v of k.variants) { const [f, s] = v.split(" | "); check(k, f, s); }
     const afterFirst = c.cube.apply(k.first);
     // Preferred insert: whenever some insert (optionally after an AUF) solves
-    // the second pair at the optimal length, the shown one must be the most
-    // preferred such insert.
+    // the second pair with the same executed count, continuing the grip with
+    // no regrip, the shown one must be the most preferred such insert.
     const q = k.firstPair === "F" ? "B" : "F";
     const ins = INSERTS[q].filter((x) => allowF || !/[Ff]/.test(x.alg));
-    let expect: string | null = null;
-    for (const auf of ["", "U", "U'", "U2"]) {
-      for (const x of ins) {
-        const m = (auf ? auf + " " : "") + x.alg;
-        if (moves(m).length === k.secondLen && sbDone(afterFirst.apply(m))) { expect = m; break; }
+    const execOf = (m: string) => moves(m).length - boundarySaved(k.first, m);
+    const fits = (m: string) => sbDone(afterFirst.apply(m)) && noRegrip(k.first + " " + m) &&
+      execOf(m) === k.total - k.firstLen && boundarySaved(k.first, m) < moves(k.first).length + moves(m).length;
+    // Straight in by preference first; then, with an AUF, by preference
+    // (so AUF + R' U2 R beats AUF + R' U R).
+    let expect: string | null = ins.map((x) => x.alg).find(fits) ?? null;
+    if (!expect) {
+      outer: for (const x of ins) for (const auf of ["U", "U'", "U2"]) {
+        const m = auf + " " + x.alg;
+        if (fits(m)) { expect = m; break outer; }
       }
-      if (expect) break;
     }
-    if (expect !== null && k.second !== expect) fail("preferred insert not used", { second: k.second, expect });
+    if (expect !== null && k.second !== expect) fail("preferred insert not used", { first: k.first, second: k.second, expect });
     if (expect === null && k.secondInsert) fail("insert claimed but none fits", k);
     if (k.secondInsert) { insertUses++; insertSeen.add(q + ":" + k.second.replace(/^U['2]? /, "")); }
     if (k.setsUp !== (k.secondLen <= 2 || (k.secondLen === 3 && expect !== null && !expect.startsWith("U")))) fail("setsUp wrong", k);
@@ -123,11 +167,12 @@ for (let i = 0; i < N; i++) {
   if (i < 4) {
     console.log(`\n[${mode}${allowF ? "" : ", no F"}] ${c.scramble}`);
     console.log(`  pair optima F=${a.pairOpt.F} B=${a.pairOpt.B}, best=${a.best}, greedy=${JSON.stringify(a.greedy)}`);
-    for (const k of a.combos.slice(0, 5)) console.log(`  ${k.firstPair}: ${k.first} (${k.firstLen}) | ${k.second} (${k.secondLen}) = ${k.total}${k.secondInsert ? `  [${k.secondInsert.auf ? "AUF + " : ""}${k.secondInsert.label}]` : ""}`);
+    for (const k of a.combos.slice(0, 5)) console.log(`  ${k.firstPair}: ${k.first} (${k.firstLen}) | ${k.second} (${k.secondLen}) = ${k.total}${k.cancel ? `  {${k.cancel.from} -> ${k.cancel.to}}` : ""}${k.secondInsert ? `  [${k.secondInsert.auf ? "AUF + " : ""}${k.secondInsert.label}]` : ""}`);
   }
 }
 times.sort((x, y) => x - y);
-console.log(`\ninserts used ${insertUses} times; distinct: ${[...insertSeen].sort().join(", ")}`);
+console.log(`\nroutes with a boundary cancellation: ${cancelsSeen}`);
+console.log(`inserts used ${insertUses} times; distinct: ${[...insertSeen].sort().join(", ")}`);
 console.log(`generate: avg ${Math.round(times.reduce((x, y) => x + y) / N)} ms, p90 ${times[Math.floor(N * 0.9)]} ms, max ${times[N - 1]} ms`);
 console.log(fails === 0 ? "ALL OK" : `${fails} FAILURES`);
 process.exit(fails === 0 ? 0 : 1);

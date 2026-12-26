@@ -1456,3 +1456,8 @@ button.picker-crumb:hover {
   color: var(--text);
   font-style: italic;
 }
+
+.sb-cancel {
+  color: var(--warning);
+  font-weight: 600;
+}

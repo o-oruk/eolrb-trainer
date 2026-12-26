@@ -51,13 +51,11 @@ const ALLOWED_AFTER: boolean[][] = MOVESET.map((prev) =>
     })
 );
 
-// F and f only as sandwiches: F' U' F, R' F R F' (sledgehammer), F R' F' R,
-// F' R' U' R F, f R f', ... Unrestricted F finds "optimal" solves nobody
-// would execute. Rule: an F/f quarter turn must be undone by its exact
-// inverse after 1-3 moves, with no other F/f turn in between. Inside an F
-// sandwich: U, R, r. Inside an f sandwich: U, R only -- f moves the L and R
-// centers, and an r inside would leave them displaced. A solution can only
-// end with no sandwich open.
+// Sandwiches. F only as F ... F' with 1-3 moves inside (U, R, r): F' U' F,
+// R' F R F' (sledgehammer), F R' F' R, F' R' U' R F, ... Unrestricted F
+// finds "optimal" solves nobody would execute. Wide f is allowed in exactly
+// one place: the f R f' trigger. A solution can only end with no sandwich
+// open.
 //
 // Sandwich state is a number: NO_TRIG, or (closing move index << 2) | moves
 // still allowed before it must close.
@@ -65,17 +63,19 @@ const NO_TRIG = -1;
 const TRIG_GAP = 3; // fits the 2 low bits of the sandwich state
 const IS_F = MOVESET.map((m) => face(m) === "F" || face(m) === "f");
 const IN_F_OK = MOVESET.map((m) => ["U", "R", "r"].includes(face(m)));
-const IN_WIDE_F_OK = MOVESET.map((m) => ["U", "R"].includes(face(m)));
+const F_WIDE = MI("f"), F_WIDE_INV = MI("f'"), R_CW = MI("R");
 const INVERSE = MOVESET.map((m) => MI(m.endsWith("'") ? m.slice(0, -1) : m.endsWith("2") ? m : m + "'"));
 
-// No regrips. The right wrist is modelled as three positions -- thumb on the
-// bottom, home, thumb on top. R / r move it one step up (impossible from
-// the top), R' / r' one step down (impossible from the bottom), and R2 / r2
-// swing it from one end to the other (only from the bottom or the top). U,
-// M and F turns don't move it. Each part (first pair, second pair) can start
-// from any position, so only the set of positions still possible is kept:
-// bit 0 = bottom, 1 = home, 2 = top. An empty set means a regrip.
+// One grip, no regrips. The right wrist is modelled as three positions --
+// thumb on the bottom, home, thumb on top. R / r move it one step up
+// (impossible from the top), R' / r' one step down (impossible from the
+// bottom), and R2 / r2 swing it from one end to the other (only from the
+// bottom or the top). U, M and F turns don't move it. Every solve starts in
+// home grip -- so never with an R2 -- and the wrist carries straight on from
+// the first pair into the second. Kept as the set of positions still
+// possible (bit 0 = bottom, 1 = home, 2 = top); empty means a regrip.
 const WRIST_ANY = 0b111;
+const WRIST_HOME = 0b010;
 const WRIST_KIND = MOVESET.map((m) => (m[0] === "R" || m[0] === "r" ? (m.endsWith("'") ? -1 : m.endsWith("2") ? 2 : 1) : 0));
 
 function wristAfter(w: number, mi: number): number {
@@ -94,15 +94,21 @@ function canPlay(last: number, trig: number, wrist: number, mi: number): boolean
     if (last >= 0 && !ALLOWED_AFTER[last][mi]) return false;
     if (!allowF && IS_F[mi]) return false;
     if (wristAfter(wrist, mi) === 0) return false;
-    if (trig === NO_TRIG) return true;
+    if (trig === NO_TRIG) return mi !== F_WIDE_INV; // f' only ever closes f R f'
     const close = trig >> 2;
+    if (close === F_WIDE_INV) return (trig & 3) > 0 ? mi === R_CW : mi === close;
     if (mi === close) return true;
-    return (trig & 3) > 0 && (face(MOVESET[close]) === "f" ? IN_WIDE_F_OK : IN_F_OK)[mi];
+    return (trig & 3) > 0 && IN_F_OK[mi];
 }
 
 function trigAfter(trig: number, mi: number): number {
-    if (trig === NO_TRIG) return IS_F[mi] ? (INVERSE[mi] << 2) | TRIG_GAP : NO_TRIG;
+    if (trig === NO_TRIG) {
+        if (mi === F_WIDE) return (F_WIDE_INV << 2) | 1; // exactly one move (R) inside
+        return IS_F[mi] ? (INVERSE[mi] << 2) | TRIG_GAP : NO_TRIG;
+    }
     if (mi === trig >> 2) return NO_TRIG;
+    // f R f': once the R is in, only f' may follow.
+    if (trig >> 2 === F_WIDE_INV) return trig & ~3;
     return trig - 1;
 }
 
@@ -258,25 +264,31 @@ const bothLowerBound = (s: State) => Math.max(sbTable[sbIndex(s)], fbTable[fbInd
 // ---- searches ----------------------------------------------------------
 
 /**
- * Walks first-pair solutions for pair `p`: canonical sequences that end
- * with pair `p` (+DR) solved, FB intact and no trigger open, where pair `p`
- * wasn't already solved like that at any earlier point. That last rule
- * means a trailing U or M after the pair goes in counts toward the second
- * pair, so one full solve isn't listed twice with different split points.
+ * Walks first-pair solutions for pair `p`: canonical sequences, from home
+ * grip, that end with pair `p` (+DR) solved, FB intact and no sandwich open,
+ * where pair `p` wasn't already solved like that at any earlier point. That
+ * last rule means a trailing U or M after the pair goes in counts toward the
+ * second pair, so one full solve isn't listed twice with different split
+ * points.
  *
  * `firstMax` caps the first pair's length; `bound` caps first pair + the
  * best the second could possibly be, cutting branches that can't finish
- * both pairs in time.
+ * both pairs in time. The callback also gets the wrist position at the end,
+ * and can return true to end the walk early; `maxNodes` also ends it.
  */
 function walkFirstPairs(
     start: State, p: PairId, firstMax: number, bound: number,
-    onSolution: (seq: number[], s: State) => void,
+    onSolution: (seq: number[], s: State, wrist: number) => boolean | void, // true: stop walking
+    maxNodes = Infinity,
 ) {
     const tp = pairTable[p];
     const path: number[] = [];
+    let stop = false, nodes = 0;
     function dfs(s: State, depth: number, last: number, trig: number, wrist: number) {
+        if (stop) return;
+        if (++nodes > maxNodes) { stop = true; return; }
         if (depth > 0 && trig === NO_TRIG && pairDone(s, p) && fbDone(s)) {
-            onSolution(path, s);
+            if (onSolution(path, s, wrist) === true) stop = true;
             return;
         }
         const hp = Math.max(tp[pairIndex(s, p)], fbTable[fbIndex(s)]);
@@ -289,38 +301,118 @@ function walkFirstPairs(
             path.pop();
         }
     }
-    dfs(start, 0, -1, NO_TRIG, WRIST_ANY);
+    dfs(start, 0, -1, NO_TRIG, WRIST_HOME);
 }
 
 /**
- * Solutions (up to `cap`) for the whole SB from `start`, at the shortest
- * length that has any -- or, with `minLen`, the shortest length >= minLen.
- * `scramble` mode searches R r U M only, with no regrip rule.
+ * Solutions for the whole SB from `start`, from the shortest length that
+ * has any (or from `minLen`), collecting `extra` lengths beyond that one,
+ * up to `cap` per length. `wrist` is the grip it starts from; `scramble`
+ * mode searches R r U M only, with no grip rule.
  */
-function solveBoth(start: State, cap: number, opts: { minLen?: number; scramble?: boolean } = {}, maxLen = 18): number[][] {
+function solveBoth(
+    start: State, cap: number,
+    opts: { minLen?: number; extra?: number; wrist?: number; scramble?: boolean } = {},
+    maxLen = 18,
+): number[][] {
     const out: number[][] = [];
     const path: number[] = [];
     const order = [...Array(NM).keys()].filter((mi) => !(opts.scramble && IS_F[mi]));
     if (opts.scramble) rand_shuffle(order);
+    let found = 0;
     function dfs(s: State, depth: number, limit: number, last: number, trig: number, wrist: number) {
-        if (out.length >= cap) return;
+        if (found >= cap) return;
         const h = bothLowerBound(s);
         if (h === 0 && trig === NO_TRIG && fbDone(s)) {
-            if (depth === limit) out.push([...path]);
+            if (depth === limit) { out.push([...path]); found++; }
             return;
         }
         if (depth + Math.max(h, trig === NO_TRIG ? 0 : 1) > limit) return;
         for (const mi of order) {
-            if (!canPlay(last, trig, opts.scramble ? WRIST_ANY : wrist, mi)) continue;
+            if (!canPlay(last, trig, wrist, mi)) continue;
             path.push(mi);
             dfs(applyMove(s, mi), depth + 1, limit, mi, trigAfter(trig, mi), opts.scramble ? WRIST_ANY : wristAfter(wrist, mi));
             path.pop();
         }
     }
-    for (let limit = opts.minLen ?? 0; limit <= maxLen && out.length === 0; limit++) {
-        dfs(start, 0, limit, -1, NO_TRIG, WRIST_ANY);
+    const w0 = opts.scramble ? WRIST_ANY : opts.wrist ?? WRIST_HOME;
+    let first = -1;
+    for (let limit = opts.minLen ?? 0; limit <= maxLen; limit++) {
+        if (first >= 0 && limit > first + (opts.extra ?? 0)) break;
+        found = 0;
+        dfs(start, 0, limit, -1, NO_TRIG, w0);
+        if (found > 0 && first < 0) first = limit;
     }
     return out;
+}
+
+// ---- cancellations -----------------------------------------------------
+// Where the first part ends and the second begins, turns about the same
+// axis merge when executed: R' + R' is one R2, R + M' is one r, U + U' is
+// nothing. Totals count executed moves.
+
+type AxisNet = { axis: string; a: number; b: number }; // R^a M^b, U^a, F^a S^b
+
+function axisOf(m: string): string {
+    if (m[0] === "U") return "y";
+    if (m[0] === "R" || m[0] === "r" || m[0] === "M") return "x";
+    return "z"; // F, f
+}
+const turns = (m: string) => (m.endsWith("2") ? 2 : m.endsWith("'") ? 3 : 1);
+
+function netOf(ms: string[]): AxisNet {
+    const net = { axis: axisOf(ms[0]), a: 0, b: 0 };
+    for (const m of ms) {
+        const k = turns(m);
+        if (m[0] === "U" || m[0] === "R" || m[0] === "F") net.a += k;
+        else if (m[0] === "M") net.b += k;
+        else if (m[0] === "r") { net.a += k; net.b += 4 - k; } // r = R M'
+        else if (m[0] === "f") { net.a += k; net.b += k; } // f = F S
+    }
+    net.a %= 4;
+    net.b %= 4;
+    return net;
+}
+
+const pow = (base: string, k: number) => base + ["", "", "2", "'"][k];
+
+/** The fewest moves that execute a same-axis run with this net effect. */
+function mergedMoves(n: AxisNet): string[] {
+    const { axis, a, b } = n;
+    if (axis === "y") return a ? [pow("U", a)] : [];
+    if (a === 0 && b === 0) return [];
+    if (axis === "x") {
+        if (b === 0) return [pow("R", a)];
+        if (a === 0) return [pow("M", b)];
+        if (b === (4 - a) % 4) return [pow("r", a)];
+        return [pow("R", a), pow("M", b)];
+    }
+    return [pow("F", a)]; // z-axis runs only merge when they're all F (see boundary)
+}
+
+export type Cancel = { from: string; to: string; saved: number };
+
+/**
+ * How the boundary between two parts executes. null = nothing merges.
+ * "annihilates" = the second part starts by undoing the first's last move,
+ * which isn't a real pair-then-pair route.
+ */
+function boundary(first: string[], second: string[]): Cancel | null | "annihilates" {
+    if (!first.length || !second.length) return null;
+    const ax = axisOf(first[first.length - 1]);
+    if (axisOf(second[0]) !== ax) return null;
+    let i = first.length;
+    while (i > 0 && axisOf(first[i - 1]) === ax) i--;
+    let j = 0;
+    while (j < second.length && axisOf(second[j]) === ax) j++;
+    const run = [...first.slice(i), ...second.slice(0, j)];
+    // F against f (f R f') would "merge" into an S turn nobody executes.
+    if (ax === "z" && run.some((m) => m[0] === "f")) return null;
+    const merged = mergedMoves(netOf(run));
+    if (merged.length === 0) return "annihilates";
+    const saved = run.length - merged.length;
+    if (saved <= 0) return null;
+    return { from: first.slice(i).join(" ") + " + " + second.slice(0, j).join(" "), to: merged.join(" "), saved };
 }
 
 // The last pair doesn't set anything up, so it's solved with the best
@@ -348,51 +440,63 @@ export const INSERTS: Record<PairId, { alg: string; label: string }[]> = {
 
 export type Insert = { label: string; auf: string }; // auf: "" or the U turn before it
 
-type Second = { moves: string; len: number; insert: Insert | null; alts: string[] };
+type SecondCand = { moves: string[]; alg: string; insert: Insert | null; rank: number };
 
-const algMoves = (alg: string) => alg.split(" ").filter(Boolean).map(MI);
-
-function solvesAll(s: State, mis: number[]): boolean {
-    for (const mi of mis) s = applyMove(s, mi);
-    return pairDone(s, "F") && pairDone(s, "B") && fbDone(s);
-}
-
-// Second-pair solves only depend on where the second pair's two pieces sit
-// (everything else is solved by then), so they're memoized by that.
-const secondPairMemo = new Map<number, Second>();
-function secondFor(s: State, q: PairId): Second {
-    if (pairDone(s, q)) return { moves: "", len: 0, insert: null, alts: [] };
+// Candidate second-pair solves, at the optimal length and one longer (a
+// longer one can win once it cancels into the first part). Depends only on
+// where the second pair's two pieces sit and the grip it starts from, so
+// it's memoized by that.
+const secondPairMemo = new Map<string, SecondCand[]>();
+function secondKey(s: State, q: PairId, wrist: number): string {
     const [c, e] = PAIR_IDX[q];
-    const key = (allowF ? 2000 : 0) + (q === "F" ? 0 : 1000) + s[c] * 24 + s[e];
+    return `${allowF ? 1 : 0}${q}${wrist}:${s[c]}:${s[e]}`;
+}
+function secondCands(s: State, q: PairId, wrist: number): SecondCand[] {
+    const key = secondKey(s, q, wrist);
     const hit = secondPairMemo.get(key);
     if (hit) return hit;
-
-    const sols = solveBoth(s, 8).map(toAlg);
-    const len = algMoves(sols[0]).length;
-    let pick: { moves: string; insert: Insert } | null = null;
     const inserts = INSERTS[q].filter((ins) => allowF || !/[Ff]/.test(ins.alg));
-    // Straight in first, then with an AUF -- only at the optimal length.
-    for (const auf of ["", "U", "U'", "U2"]) {
-        for (const ins of inserts) {
-            const moves = (auf ? auf + " " : "") + ins.alg;
-            const mis = algMoves(moves);
-            if (mis.length === len && solvesAll(s, mis)) {
-                pick = { moves, insert: { label: ins.label, auf } };
-                break;
+    const cands = solveBoth(s, 150, { wrist, extra: 1 }).map((mis): SecondCand => {
+        const alg = toAlg(mis);
+        let insert: Insert | null = null, rank = 1000;
+        inserts.forEach((ins, i) => {
+            if (insert) return;
+            if (alg === ins.alg) { insert = { label: ins.label, auf: "" }; rank = i; }
+            for (const auf of ["U", "U'", "U2"]) {
+                if (alg === auf + " " + ins.alg) { insert = { label: ins.label, auf }; rank = 100 + i; }
             }
-        }
-        if (pick) break;
+        });
+        return { moves: alg.split(" "), alg, insert, rank };
+    });
+    secondPairMemo.set(key, cands);
+    return cands;
+}
+
+type SecondPick = { cand: SecondCand; cancel: Cancel | null; exec: number; alts: string[] };
+const pickMemo = new Map<string, SecondPick | null>();
+
+/** Best second part after `first`: fewest executed moves, then the preferred insert. */
+function pickSecond(first: string[], cands: SecondCand[]): SecondPick | null {
+    let best: SecondPick | null = null;
+    const scored: { cand: SecondCand; cancel: Cancel | null; exec: number }[] = [];
+    for (const cand of cands) {
+        const b = boundary(first, cand.moves);
+        if (b === "annihilates") continue;
+        scored.push({ cand, cancel: b, exec: cand.moves.length - (b ? b.saved : 0) });
     }
-    const main = pick ? pick.moves : sols[0];
-    const result: Second = {
-        moves: main,
-        len,
-        insert: pick ? pick.insert : null,
+    scored.sort((x, y) =>
+        x.exec - y.exec || x.cand.rank - y.cand.rank || x.cand.moves.length - y.cand.moves.length ||
+        fbCount(x.cand.alg) - fbCount(y.cand.alg));
+    if (scored.length === 0) return null;
+    const top = scored[0];
+    best = {
+        ...top,
         // With a named insert the alternatives are just noise.
-        alts: pick ? [] : sols.filter((x) => x !== main).slice(0, 3),
+        alts: top.cand.insert ? [] : scored
+            .filter((x) => x !== top && x.exec === top.exec && x.cand.moves.length === top.cand.moves.length)
+            .slice(0, 3).map((x) => x.cand.alg),
     };
-    secondPairMemo.set(key, result);
-    return result;
+    return best;
 }
 
 // ---- analysis ----------------------------------------------------------
@@ -401,14 +505,15 @@ export type Combo = {
     firstPair: PairId;
     first: string;
     firstLen: number;
-    second: string; // optimal second-pair solve, using the preferred insert if one fits
+    second: string; // second-pair solve, using the preferred insert if one fits
     secondInsert: Insert | null; // which insert that is
-    secondAlts: string[]; // other optimal second-pair solves (when no insert fits)
+    secondAlts: string[]; // other equally short second-pair solves (when no insert fits)
     secondLen: number;
+    cancel: Cancel | null; // moves that merge where the two parts meet
     // The route sets up the second pair: one of the INSERTS straight in (no
     // AUF), or a 1-2 move freebie.
     setsUp: boolean;
-    total: number;
+    total: number; // executed moves (cancellations counted)
     // Same route with different R/r choices or extra M turns ("first | second").
     variants: string[];
 };
@@ -417,7 +522,7 @@ export type Together = { alg: string; len: number; variants: string[] };
 
 export type Analysis = {
     pairOpt: Record<PairId, number>; // each pair's own optimum from the start
-    best: number; // best first pair + second pair total
+    best: number; // best executed first pair + second pair total
     combos: Combo[]; // distinct pair-then-pair routes within SHOW_WITHIN of best, sorted
     // Solves that finish both pairs on the same move (neither pair done
     // before), no longer than `best`. Not the pair-then-pair skill, but worth
@@ -433,8 +538,14 @@ const toAlg = (mis: number[]) => mis.map((mi) => MOVESET[mi]).join(" ");
 
 export const SHOW_WITHIN = 1;
 const COMBO_CAP = 3000;
+const NEAR_BEST_CAP = 150;
+const NEAR_BEST_NODES = 60000; // per pair
+// Search slack for boundary cancellations. Usually they save 1 (R' + R' =
+// R2); saving 2 without the parts cancelling out (r + R M' = r2) is rare
+// enough not to widen every search for it.
+const MAX_SAVED = 1;
 
-/** Was pair `q` solved (FB intact, no trigger open) after some proper prefix of `seq`? */
+/** Was pair `q` solved (FB intact, no sandwich open) after some proper prefix of `seq`? */
 function solvedEarlier(start: State, seq: number[], q: PairId): boolean {
     let s = start, trig = NO_TRIG;
     for (let i = 0; i < seq.length - 1; i++) {
@@ -479,59 +590,91 @@ export function analyze(start: State, opts: AnalyzeOptions = { allowF: true }): 
     const pairs: PairId[] = ["F", "B"];
     const pairOpt = { F: firstPairOptimum(start, "F"), B: firstPairOptimum(start, "B") };
 
-    const totalFor = (p: PairId, seq: number[], s: State) => seq.length + secondFor(s, OTHER[p]).len;
+    // Best second part after this first part (null: the other pair is
+    // already in too -- not a pair-then-pair route -- or nothing fits).
+    const route = (p: PairId, seq: number[], s: State, wrist: number) => {
+        if (pairDone(s, OTHER[p])) return null;
+        const first = seq.map((mi) => MOVESET[mi]);
+        // The pick only depends on the second pair's position + grip and on
+        // the first part's trailing same-axis moves (what can cancel).
+        const ax = axisOf(first[first.length - 1]);
+        let i = first.length;
+        while (i > 0 && axisOf(first[i - 1]) === ax) i--;
+        const pickKey = secondKey(s, OTHER[p], wrist) + "|" + first.slice(i).join(" ");
+        let pick = pickMemo.get(pickKey);
+        if (pick === undefined) {
+            pick = pickSecond(first.slice(i), secondCands(s, OTHER[p], wrist));
+            pickMemo.set(pickKey, pick);
+        }
+        return pick ? { pick, total: seq.length + pick.exec } : null;
+    };
+
     const reaches = (bound: number) => {
         let ok = false;
         for (const p of pairs) {
-            walkFirstPairs(start, p, bound, bound, (seq, s) => {
-                // Other pair done too: either it was done earlier (that
-                // pair's walk covers the route) or both went in at once
-                // (not a pair-then-pair route). Skip both kinds.
-                if (!ok && !pairDone(s, OTHER[p]) && totalFor(p, seq, s) <= bound) ok = true;
+            walkFirstPairs(start, p, bound + MAX_SAVED, bound + MAX_SAVED, (seq, s, w) => {
+                const r = route(p, seq, s, w);
+                if (r && r.total <= bound) ok = true;
+                return ok;
             });
             if (ok) return true;
         }
         return false;
     };
-    let best = bothLowerBound(start);
+    let best = Math.max(0, bothLowerBound(start) - MAX_SAVED);
     while (!reaches(best)) best++;
 
     let combos: Combo[] = [];
     let together: Together[] = [];
-    const showBound = best + SHOW_WITHIN;
-    for (const p of pairs) {
-        const q = OTHER[p];
-        walkFirstPairs(start, p, showBound, showBound, (seq, s) => {
-            if (combos.length >= COMBO_CAP) return;
-            if (pairDone(s, q)) {
-                // Both pairs done after the first part. It's "both at once"
-                // only if the other pair wasn't finished earlier -- otherwise
-                // it's an other-pair-first route, which that pair's walk
-                // lists. It turns up in both walks, so keep one copy.
-                if (p === "F" && seq.length <= best && !solvedEarlier(start, seq, q)) {
-                    together.push({ alg: toAlg(seq), len: seq.length, variants: [] });
+    const seen = new Set<string>();
+    // Every route at the best total; then routes one move longer, within a
+    // fixed amount of search (walking all of those is ~3x the cost of
+    // everything else).
+    const collect = (bound: number, cap: number, maxNodes = Infinity) => {
+        let added = 0;
+        for (const p of pairs) {
+            const q = OTHER[p];
+            walkFirstPairs(start, p, bound + MAX_SAVED, bound + MAX_SAVED, (seq, s, w) => {
+                const firstAlg = toAlg(seq);
+                if (seen.has(p + firstAlg)) return;
+                if (pairDone(s, q)) {
+                    // Both pairs done after the first part. It's "both at
+                    // once" only if the other pair wasn't finished earlier
+                    // -- otherwise it's an other-pair-first route, which
+                    // that pair's walk lists. It turns up in both walks, so
+                    // keep one copy.
+                    if (p === "F" && seq.length <= best && !solvedEarlier(start, seq, q)) {
+                        seen.add(p + firstAlg);
+                        together.push({ alg: firstAlg, len: seq.length, variants: [] });
+                    }
+                    return;
                 }
-                return;
-            }
-            const sec = secondFor(s, q);
-            const total = seq.length + sec.len;
-            if (total > showBound) return;
-            combos.push({
-                variants: [],
-                firstPair: p,
-                first: toAlg(seq),
-                firstLen: seq.length,
-                second: sec.moves,
-                secondInsert: sec.insert,
-                secondAlts: sec.alts,
-                secondLen: sec.len,
-                setsUp: sec.len <= 2 || (sec.len === 3 && sec.insert !== null && sec.insert.auf === ""),
-                total,
-            });
-        });
-    }
+                const r = route(p, seq, s, w);
+                if (!r || r.total > bound) return;
+                seen.add(p + firstAlg);
+                const { cand, cancel, alts } = r.pick;
+                const len = cand.moves.length;
+                combos.push({
+                    variants: [],
+                    firstPair: p,
+                    first: firstAlg,
+                    firstLen: seq.length,
+                    second: cand.alg,
+                    secondInsert: cand.insert,
+                    secondAlts: alts,
+                    secondLen: len,
+                    cancel,
+                    setsUp: len <= 2 || (len === 3 && cand.insert !== null && cand.insert.auf === ""),
+                    total: r.total,
+                });
+                return ++added >= cap;
+            }, maxNodes);
+        }
+    };
+    collect(best, COMBO_CAP);
+    if (SHOW_WITHIN > 0) collect(best + SHOW_WITHIN, NEAR_BEST_CAP, NEAR_BEST_NODES);
     // Same total: set-up second pairs first, then named inserts, then fewer
-    // F/f turns.
+    // F turns.
     combos.sort((a, b) =>
         a.total - b.total ||
         Number(b.setsUp) - Number(a.setsUp) ||
@@ -546,9 +689,12 @@ export function analyze(start: State, opts: AnalyzeOptions = { allowF: true }): 
     const shortest = Math.min(pairOpt.F, pairOpt.B);
     const greedy = pairs.filter((p) => pairOpt[p] === shortest).map((p) => {
         const totals: number[] = [];
-        walkFirstPairs(start, p, shortest, Infinity, (seq, s) => totals.push(totalFor(p, seq, s)));
+        walkFirstPairs(start, p, shortest, Infinity, (seq, s, w) => {
+            const r = route(p, seq, s, w);
+            if (r) totals.push(r.total);
+        });
         return { pair: p, minTotal: Math.min(...totals), maxTotal: Math.max(...totals) };
-    });
+    }).filter((g) => Number.isFinite(g.minTotal));
 
     return { pairOpt, best, combos, together: together.slice(0, 5), greedy };
 }

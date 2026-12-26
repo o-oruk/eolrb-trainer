@@ -46,10 +46,15 @@ function RouteRow({ c, best }: { c: Combo; best: number }) {
                 <span className="sb-len">({c.secondLen})</span>
                 {badge && <span className="sb-badge">{badge}</span>}
                 {ins && <span className="sb-insert">{ins.auf ? "AUF + " : ""}{ins.label}</span>}
-                <span className="sb-total">= {c.total}</span>
+                <span className="sb-total" title="Executed moves, cancellations counted">= {c.total}</span>
             </div>
-            {(c.secondAlts.length > 0 || c.variants.length > 0) && (
+            {(c.cancel || c.secondAlts.length > 0 || c.variants.length > 0) && (
                 <div className="sb-route-extra">
+                    {c.cancel && (
+                        <div className="sb-cancel">
+                            Cancels: {c.cancel.from} → {c.cancel.to} (−{c.cancel.saved})
+                        </div>
+                    )}
                     {c.secondAlts.length > 0 && <span>2nd pair also: {c.secondAlts.join(", ")}</span>}
                     {c.variants.length > 0 && (
                         <details>
