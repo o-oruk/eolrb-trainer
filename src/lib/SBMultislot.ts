@@ -732,7 +732,7 @@ export function stateOf(cube: CubieCube): State {
 // longer than optimal (randomized, so it isn't just the best route
 // backwards), then an M turn to put the centers back, which also moves any
 // SB piece sitting in the M slice -- so the case is whatever that produces.
-function scrambleFor(s: State): string {
+export function scrambleFor(s: State): string {
     const opt = solveBoth(s, 1, { scramble: true })[0].length;
     const pool = solveBoth(s, 40, { scramble: true, minLen: opt + 1 + Math.floor(Math.random() * 2) });
     const sol = pool.length > 0 ? pool[Math.floor(Math.random() * pool.length)] : solveBoth(s, 1, { scramble: true })[0];
@@ -765,4 +765,16 @@ export function generateCase(mode: SBMode, opts: AnalyzeOptions = { allowF: true
         if (mode === "random" || setsUp3Mover(analysis)) break;
     }
     return pick!;
+}
+
+/**
+ * Shortest solve of the rest of SB (FB intact) from home grip, under the
+ * same move and grip rules as the routes -- for the built-pair trainer's
+ * "no listed insert" fallback.
+ */
+export function solveRestFromHome(cube: CubieCube, opts: AnalyzeOptions = { allowF: true }): string {
+    init();
+    allowF = opts.allowF;
+    const sol = solveBoth(stateOf(cube), 1, { wrist: WRIST_HOME });
+    return sol.length ? toAlg(sol[0]) : "";
 }

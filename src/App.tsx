@@ -4,7 +4,7 @@ import { exportBackup, importBackup } from "./lib/Backup";
 import EOLRbTrainer from "./components/EOLRbTrainer";
 import EOLRbBLDTrainer from "./components/EOLRbBLDTrainer";
 import FourCTrainer from "./components/FourCTrainer";
-import SBMultislotTrainer from "./components/SBMultislotTrainer";
+import SBPage from "./components/SBPage";
 import { generateCase as generate4cCase } from "./lib/FourCGenerator";
 import { generateCase as generateMc4cCase } from "./lib/MC4CGenerator";
 import "./App.css";
@@ -111,7 +111,7 @@ function App() {
           pageTabs={pageTabs}
         />
       )}
-      {page === "sb" && <SBMultislotTrainer pageTabs={pageTabs} />}
+      {page === "sb" && <SBPage pageTabs={pageTabs} />}
       {page === "mc4c" && (
         <FourCTrainer
           generateCase={generateMc4cCase}

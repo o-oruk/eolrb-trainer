@@ -72,7 +72,7 @@ function RouteRow({ c, best }: { c: Combo; best: number }) {
     );
 }
 
-function SBMultislotTrainer({ pageTabs }: { pageTabs: ReactNode }) {
+function SBMultislotTrainer({ pageTabs, variantToggle }: { pageTabs: ReactNode; variantToggle?: ReactNode }) {
     const [sbPrefs, setSbPrefs] = useState<SBPrefs>(() => ({ ...DEFAULT_PREFS, ...loadJSON<Partial<SBPrefs>>(PREFS_KEY, {}) }));
     const [current, setCurrent] = useState<SBCase | null>(null);
     const [loading, setLoading] = useState(true);
@@ -164,6 +164,7 @@ function SBMultislotTrainer({ pageTabs }: { pageTabs: ReactNode }) {
                 <div className="header-actions">
                     {pageTabs}
                     <div className="tab-divider" />
+                    {variantToggle}
                     <button className="settings-toggle sb-pill-mode" onClick={toggleMode} title="Random: any FB + DR state. 3-mover setups: only states where a best route leaves the second pair as one of the listed 3-move inserts (or a 1-2 move freebie).">
                         {MODE_LABEL[sbPrefs.mode]}
                     </button>

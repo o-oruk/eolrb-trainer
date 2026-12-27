@@ -50,6 +50,24 @@ The 3D view only colours
 first-block and second-block pieces. Scrambles are short R r U M sequences
 that set up just those pieces. Cases are generated in a Web Worker.
 
+### SB built-pair trainer
+
+The SB tab has a second option, **Built pair** (toggle next to the tabs).
+One pair is already built in the U layer; the skill is choosing how to
+insert it so the other pair is left as an AUF + one of the listed inserts.
+
+- Front built oriented: `R U' R'`, `R' F R F'`, `R U2 R'`; misoriented:
+  `r U R'`, `F R' F' R`, `F' U F`.
+- Back built oriented: `R' U R`, `R' U2 R`; misoriented: `r' U' R`.
+- Second pair (after an AUF): front `R U' R'`, `F' U F`, `R U R'`, `F' U' F`,
+  `r U r'`, `F R' F' R`, `R' F R F'`, `r U' R'`, `R U2 R'`; back `R' U R`,
+  `R' U2 R`, `r' U' R`, `R' U' R`, `f R f'`, `r' U R`.
+
+Every case has at least one insertion that leaves a listed insert. Reveal
+shows every insertion (with its AUF), what the other pair takes after it,
+and the move count with any cancellation where the two meet. Pick which of
+the four built-pair cases to drill under Cases.
+
 ## Development
 
 ```bash
