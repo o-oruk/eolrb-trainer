@@ -9,9 +9,11 @@ import { generateCase, init, setsUp3Mover, INSERTS, type Combo } from "../src/li
 //  - no B moves; F only as F ... F' sandwiches (1-3 of U R r inside); f only
 //    as exactly f R f';
 //  - starts in home grip and never regrips (right wrist: bottom / home /
-//    top), across the whole route;
-//  - totals count executed moves: the claimed boundary cancellation matches
-//    a brute-force search for the shortest equivalent of the boundary run;
+//    top), across the whole route; the first pair ends back at home;
+//  - per part: at most one M turn, only with the wrist at home; at most one
+//    R2 / r2;
+//  - totals count executed moves: only the same move letter merges at the
+//    boundary (checked against the cube by brute force);
 //  - the second pair uses the preferred insert whenever one fits at the
 //    optimal length; 3-mover mode only deals 3-mover setups.
 //
@@ -49,18 +51,29 @@ function sandwichOk(alg: string): boolean {
   return true;
 }
 
-function noRegrip(alg: string): boolean {
-  // Wrist: 0 bottom, 1 home, 2 top; every solve starts from home.
-  return [1].some((start) => {
-    let w = start;
-    for (const m of moves(alg)) {
-      if (m[0] !== "R" && m[0] !== "r") continue;
-      if (m.endsWith("2")) { if (w === 1) return false; w = 2 - w; }
-      else if (m.endsWith("'")) { if (w === 0) return false; w--; }
-      else { if (w === 2) return false; w++; }
-    }
-    return true;
-  });
+// Wrist after `alg` from `start` (0 bottom, 1 home, 2 top), or -1 on a regrip.
+function wristAfter(alg: string, start = 1): number {
+  let w = start;
+  for (const m of moves(alg)) {
+    if (m[0] !== "R" && m[0] !== "r") continue;
+    if (m.endsWith("2")) { if (w === 1) return -1; w = 2 - w; }
+    else if (m.endsWith("'")) { if (w === 0) return -1; w--; }
+    else { if (w === 2) return -1; w++; }
+  }
+  return w;
+}
+const noRegrip = (alg: string) => wristAfter(alg) >= 0;
+
+// Per-part shape rules, starting from wrist `start`.
+function partShapeOk(alg: string, start: number): boolean {
+  let w = start, ms = 0, doubles = 0;
+  for (const m of moves(alg)) {
+    if (m[0] === "M") { if (w !== 1 || ++ms > 1) return false; }
+    if ((m[0] === "R" || m[0] === "r") && m.endsWith("2") && ++doubles > 1) return false;
+    w = wristAfter(m, w);
+    if (w < 0) return false;
+  }
+  return true;
 }
 
 let t = Date.now();
@@ -76,11 +89,18 @@ if (!noRegrip("R U2 R2' U2 R".replace("R2'", "R2"))) fail("regrip checker reject
 if (!sandwichOk("F' R' U' R F") || !sandwichOk("f R f'") || sandwichOk("F R U R' U' F'") || sandwichOk("B U B'") ||
     sandwichOk("f U f'") || sandwichOk("f' R' f") || sandwichOk("f R U f'")) fail("sandwich checker");
 if (noRegrip("R2 U2 R U R U R2") || !noRegrip("R U2 R2 U2 R") || !noRegrip("R' U' R")) fail("grip checker");
+if (partShapeOk("U R M U R'", 1) || !partShapeOk("U M R U R'", 1) || partShapeOk("M U M' U R U R'", 1) || partShapeOk("R U2 R2 U R2 U R'", 1)) fail("shape checker");
 
 // Shortest number of moves with the same cube effect as `run` (0, 1 or 2).
 const ALL = ["U", "R", "r", "M", "F", "f", "S"].flatMap((b) => [b, b + "'", b + "2"]);
 const same = (x: CubieCube, y: CubieCube) => ["cp", "co", "ep", "eo", "tp"].every((k) => (x as any)[k].join() === (y as any)[k].join());
+const eqCache = new Map<string, number>();
 function shortestEquivalent(run: string): number {
+  let v = eqCache.get(run);
+  if (v === undefined) { v = shortestEquivalentRaw(run); eqCache.set(run, v); }
+  return v;
+}
+function shortestEquivalentRaw(run: string): number {
   const target = new CubieCube().apply(run);
   if (same(target, new CubieCube())) return 0;
   for (const a of ALL) if (same(new CubieCube().apply(a), target)) return 1;
@@ -88,15 +108,11 @@ function shortestEquivalent(run: string): number {
   return 3;
 }
 const axis = (m: string) => (m[0] === "U" ? "y" : "RrM".includes(m[0]) ? "x" : "z");
+// Only the same move letter merges: 2 - (moves needed for the pair).
 function boundarySaved(first: string, second: string): number {
   const f = moves(first), s = moves(second);
-  if (!f.length || !s.length || axis(f[f.length - 1]) !== axis(s[0])) return 0;
-  const ax = axis(s[0]);
-  let i = f.length; while (i > 0 && axis(f[i - 1]) === ax) i--;
-  let j = 0; while (j < s.length && axis(s[j]) === ax) j++;
-  const run = [...f.slice(i), ...s.slice(0, j)];
-  if (run.some((m) => m[0] === "f")) return 0; // F vs f doesn't count as cancelling
-  return run.length - shortestEquivalent(run.join(" "));
+  if (!f.length || !s.length || f[f.length - 1][0] !== s[0][0]) return 0;
+  return 2 - shortestEquivalent(f[f.length - 1] + " " + s[0]);
 }
 let cancelsSeen = 0;
 
@@ -127,6 +143,8 @@ for (let i = 0; i < N; i++) {
       if (!allowF && /[Ff]/.test(part)) return fail("F used with F moves off", part);
     }
     if (!noRegrip(first + " " + second)) return fail("regrip / not from home grip", first + " | " + second);
+    if (wristAfter(first) !== 1) return fail("first pair doesn't end in home grip", first);
+    if (!partShapeOk(first, 1) || !partShapeOk(second, 1)) return fail("M / double-turn rule broken", first + " | " + second);
     const saved = boundarySaved(first, second);
     if (saved >= moves(first).length + moves(second).length) return fail("annihilating boundary", k);
     if (first === k.first && second === k.second) {
@@ -139,16 +157,14 @@ for (let i = 0; i < N; i++) {
     check(k, k.first, k.second);
     for (const v of k.variants) { const [f, s] = v.split(" | "); check(k, f, s); }
     const afterFirst = c.cube.apply(k.first);
-    // Preferred insert: whenever some insert (optionally after an AUF) solves
-    // the second pair with the same executed count, continuing the grip with
-    // no regrip, the shown one must be the most preferred such insert.
+    // Preferred insert: if any insert (straight in, by preference; else after
+    // an AUF, by preference) solves the second pair from home grip under the
+    // shape rules, it must be the one shown -- unless the shown solve is a
+    // 1-2 move freebie.
     const q = k.firstPair === "F" ? "B" : "F";
     const ins = INSERTS[q].filter((x) => allowF || !/[Ff]/.test(x.alg));
-    const execOf = (m: string) => moves(m).length - boundarySaved(k.first, m);
-    const fits = (m: string) => sbDone(afterFirst.apply(m)) && noRegrip(k.first + " " + m) &&
-      execOf(m) === k.total - k.firstLen && boundarySaved(k.first, m) < moves(k.first).length + moves(m).length;
-    // Straight in by preference first; then, with an AUF, by preference
-    // (so AUF + R' U2 R beats AUF + R' U R).
+    const fits = (m: string) => sbDone(afterFirst.apply(m)) && wristAfter(m) >= 0 && partShapeOk(m, 1) &&
+      boundarySaved(k.first, m) < 2;
     let expect: string | null = ins.map((x) => x.alg).find(fits) ?? null;
     if (!expect) {
       outer: for (const x of ins) for (const auf of ["U", "U'", "U2"]) {
@@ -156,6 +172,7 @@ for (let i = 0; i < N; i++) {
         if (fits(m)) { expect = m; break outer; }
       }
     }
+    if (expect !== null && k.total - k.firstLen <= 2 && !k.secondInsert) expect = null; // freebie wins
     if (expect !== null && k.second !== expect) fail("preferred insert not used", { first: k.first, second: k.second, expect });
     if (expect === null && k.secondInsert) fail("insert claimed but none fits", k);
     if (k.secondInsert) { insertUses++; insertSeen.add(q + ":" + k.second.replace(/^U['2]? /, "")); }

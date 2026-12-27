@@ -32,12 +32,21 @@ setting up a 3-mover if its last pair is one of these, with no AUF.
 There are two modes: fully random states, or only states where a best route
 sets up a 3-mover. Moves are R r U M, plus F only as F ... F' sandwiches
 with 1-3 moves inside (`F' U' F`, `R' F R F'`, `F' R' U' R F`), and wide f
-only as the `f R f'` trigger. You can switch F moves off. Every solve starts
-in home grip and never regrips: the right wrist is modelled as bottom /
-home / top, so R moves it up, R' moves it down, and R2 only goes from one
-end to the other (so nothing starts with R2). Totals count executed moves:
-where the first pair's last move merges with the second pair's first
-(R' + R' = R2), the route says so and counts it once. The 3D view only colours
+only as the `f R f'` trigger. You can switch F moves off.
+
+Pair solves have to look like normal ones, built from triggers: an R or r
+turn takes the wrist away from home, only U turns (or an F trigger) happen
+while it's away, and the matching R or r brings it back (R U R', r U' R',
+R' F R F'). An R2 swings straight through home to the other side
+(R U2 R2 U2 R). Every solve starts in home grip and never regrips; the first
+pair ends back in home grip. Each pair gets at most one M turn, done only
+with the wrist at home (so U R M U R' is written U M R U R'), and at most
+one R2 or r2. If one of the listed inserts fits the last pair (straight in
+or after an AUF), it's used even over something a move shorter; only a
+1-2 move freebie beats it. Totals count executed moves: where the first
+pair's last move merges with the same move starting the second (R' + R' =
+R2), the route says so and counts it once.
+The 3D view only colours
 first-block and second-block pieces. Scrambles are short R r U M sequences
 that set up just those pieces. Cases are generated in a Web Worker.
 

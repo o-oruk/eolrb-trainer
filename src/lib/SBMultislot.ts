@@ -33,17 +33,19 @@ const MI = (name: string) => MOVESET.indexOf(name as (typeof MOVESET)[number]);
 // Canonical sequences only, so equivalent orderings aren't enumerated twice:
 //  - never two moves on the same face in a row;
 //  - R/r/M all turn about the same axis and commute, and r = R M'. Allowed
-//    x-axis runs are a single R, r or M, or R followed by an M that doesn't
-//    merge with it into an r. (Same convention as onionhoney's solver.)
+//    x-axis runs are a single R, r or M, or an M followed by an R that
+//    doesn't merge with it into an r -- M first, so U R M U R' reads as
+//    U M R U R' (the M sets up, then a plain R U R').
 //  - F and f never follow each other (they only appear as sandwiches, below).
 const ALLOWED_AFTER: boolean[][] = MOVESET.map((prev) =>
     MOVESET.map((next) => {
         const p = face(prev), n = face(next);
         if (p === n) return false;
-        if (p === "r" || p === "M") return !(n === "R" || n === "r" || n === "M");
-        if (p === "R") {
+        const x = (f: string) => f === "R" || f === "r" || f === "M";
+        if (p === "r" || p === "R") return !x(n);
+        if (p === "M") {
             if (n === "r") return false;
-            if (n === "M") return !["R M'", "R2 M2", "R' M"].includes(prev + " " + next); // = r, r2, r'
+            if (n === "R") return !["M' R", "M2 R2", "M R'"].includes(prev + " " + next); // = r, r2, r'
             return true;
         }
         if ((p === "F" || p === "f") && (n === "F" || n === "f")) return false;
@@ -85,6 +87,27 @@ function wristAfter(w: number, mi: number): number {
         case 2: return ((w & 0b001) << 2) | ((w & 0b100) >> 2);
         default: return w;
     }
+}
+
+// Normal pair solves are built from triggers: an R / r turn takes the wrist
+// away from home, only U turns (or an F trigger) happen while it's away, and
+// the matching R / r brings it back (R U R', r U' R', R' F R F'); an R2
+// swings straight through home to the other side (R U2 R2 U2 R). So, per
+// part (first pair, second pair):
+//  - at most one M turn (M, M' or M2), and only with the wrist at home --
+//    never inside a trigger (U R M U R' is U M R U R');
+//  - at most one R2 / r2;
+//  - the first pair ends back in home grip, not halfway through a trigger.
+// The counts ride along in the search as one number: M turns + 4 * doubles.
+const MAX_M = 1;
+const MAX_DOUBLE = 1;
+const IS_M = MOVESET.map((m) => m[0] === "M");
+const IS_DOUBLE = MOVESET.map((m) => (m[0] === "R" || m[0] === "r") && m.endsWith("2"));
+const countAfter = (n: number, mi: number) => n + (IS_M[mi] ? 1 : 0) + (IS_DOUBLE[mi] ? 4 : 0);
+function countOk(n: number, mi: number, wrist: number): boolean {
+    if (IS_M[mi] && ((n & 3) >= MAX_M || wrist !== WRIST_HOME)) return false;
+    if (IS_DOUBLE[mi] && n >> 2 >= MAX_DOUBLE) return false;
+    return true;
 }
 
 // Off: R r U M only.
@@ -284,10 +307,10 @@ function walkFirstPairs(
     const tp = pairTable[p];
     const path: number[] = [];
     let stop = false, nodes = 0;
-    function dfs(s: State, depth: number, last: number, trig: number, wrist: number) {
+    function dfs(s: State, depth: number, last: number, trig: number, wrist: number, ms: number) {
         if (stop) return;
         if (++nodes > maxNodes) { stop = true; return; }
-        if (depth > 0 && trig === NO_TRIG && pairDone(s, p) && fbDone(s)) {
+        if (depth > 0 && trig === NO_TRIG && wrist === WRIST_HOME && pairDone(s, p) && fbDone(s)) {
             if (onSolution(path, s, wrist) === true) stop = true;
             return;
         }
@@ -296,12 +319,13 @@ function walkFirstPairs(
         if (depth + Math.max(hp, sbTable[sbIndex(s)]) > bound) return;
         for (let mi = 0; mi < NM; mi++) {
             if (!canPlay(last, trig, wrist, mi)) continue;
+            if (!countOk(ms, mi, wrist)) continue;
             path.push(mi);
-            dfs(applyMove(s, mi), depth + 1, mi, trigAfter(trig, mi), wristAfter(wrist, mi));
+            dfs(applyMove(s, mi), depth + 1, mi, trigAfter(trig, mi), wristAfter(wrist, mi), countAfter(ms, mi));
             path.pop();
         }
     }
-    dfs(start, 0, -1, NO_TRIG, WRIST_HOME);
+    dfs(start, 0, -1, NO_TRIG, WRIST_HOME, 0);
 }
 
 /**
@@ -320,7 +344,7 @@ function solveBoth(
     const order = [...Array(NM).keys()].filter((mi) => !(opts.scramble && IS_F[mi]));
     if (opts.scramble) rand_shuffle(order);
     let found = 0;
-    function dfs(s: State, depth: number, limit: number, last: number, trig: number, wrist: number) {
+    function dfs(s: State, depth: number, limit: number, last: number, trig: number, wrist: number, ms: number) {
         if (found >= cap) return;
         const h = bothLowerBound(s);
         if (h === 0 && trig === NO_TRIG && fbDone(s)) {
@@ -330,8 +354,9 @@ function solveBoth(
         if (depth + Math.max(h, trig === NO_TRIG ? 0 : 1) > limit) return;
         for (const mi of order) {
             if (!canPlay(last, trig, wrist, mi)) continue;
+            if (!opts.scramble && !countOk(ms, mi, wrist)) continue;
             path.push(mi);
-            dfs(applyMove(s, mi), depth + 1, limit, mi, trigAfter(trig, mi), opts.scramble ? WRIST_ANY : wristAfter(wrist, mi));
+            dfs(applyMove(s, mi), depth + 1, limit, mi, trigAfter(trig, mi), opts.scramble ? WRIST_ANY : wristAfter(wrist, mi), countAfter(ms, mi));
             path.pop();
         }
     }
@@ -340,55 +365,20 @@ function solveBoth(
     for (let limit = opts.minLen ?? 0; limit <= maxLen; limit++) {
         if (first >= 0 && limit > first + (opts.extra ?? 0)) break;
         found = 0;
-        dfs(start, 0, limit, -1, NO_TRIG, w0);
+        dfs(start, 0, limit, -1, NO_TRIG, w0, 0);
         if (found > 0 && first < 0) first = limit;
     }
     return out;
 }
 
 // ---- cancellations -----------------------------------------------------
-// Where the first part ends and the second begins, turns about the same
-// axis merge when executed: R' + R' is one R2, R + M' is one r, U + U' is
-// nothing. Totals count executed moves.
+// Where the first part ends and the second begins, the same turn merges when
+// executed: R' + R' is one R2, U + U' is nothing. Only the same letter
+// merges (R with R, r with r, U with U, ...) -- R + r' "being" an M isn't
+// how anyone executes it. Totals count executed moves.
 
-type AxisNet = { axis: string; a: number; b: number }; // R^a M^b, U^a, F^a S^b
-
-function axisOf(m: string): string {
-    if (m[0] === "U") return "y";
-    if (m[0] === "R" || m[0] === "r" || m[0] === "M") return "x";
-    return "z"; // F, f
-}
 const turns = (m: string) => (m.endsWith("2") ? 2 : m.endsWith("'") ? 3 : 1);
-
-function netOf(ms: string[]): AxisNet {
-    const net = { axis: axisOf(ms[0]), a: 0, b: 0 };
-    for (const m of ms) {
-        const k = turns(m);
-        if (m[0] === "U" || m[0] === "R" || m[0] === "F") net.a += k;
-        else if (m[0] === "M") net.b += k;
-        else if (m[0] === "r") { net.a += k; net.b += 4 - k; } // r = R M'
-        else if (m[0] === "f") { net.a += k; net.b += k; } // f = F S
-    }
-    net.a %= 4;
-    net.b %= 4;
-    return net;
-}
-
 const pow = (base: string, k: number) => base + ["", "", "2", "'"][k];
-
-/** The fewest moves that execute a same-axis run with this net effect. */
-function mergedMoves(n: AxisNet): string[] {
-    const { axis, a, b } = n;
-    if (axis === "y") return a ? [pow("U", a)] : [];
-    if (a === 0 && b === 0) return [];
-    if (axis === "x") {
-        if (b === 0) return [pow("R", a)];
-        if (a === 0) return [pow("M", b)];
-        if (b === (4 - a) % 4) return [pow("r", a)];
-        return [pow("R", a), pow("M", b)];
-    }
-    return [pow("F", a)]; // z-axis runs only merge when they're all F (see boundary)
-}
 
 export type Cancel = { from: string; to: string; saved: number };
 
@@ -399,20 +389,11 @@ export type Cancel = { from: string; to: string; saved: number };
  */
 function boundary(first: string[], second: string[]): Cancel | null | "annihilates" {
     if (!first.length || !second.length) return null;
-    const ax = axisOf(first[first.length - 1]);
-    if (axisOf(second[0]) !== ax) return null;
-    let i = first.length;
-    while (i > 0 && axisOf(first[i - 1]) === ax) i--;
-    let j = 0;
-    while (j < second.length && axisOf(second[j]) === ax) j++;
-    const run = [...first.slice(i), ...second.slice(0, j)];
-    // F against f (f R f') would "merge" into an S turn nobody executes.
-    if (ax === "z" && run.some((m) => m[0] === "f")) return null;
-    const merged = mergedMoves(netOf(run));
-    if (merged.length === 0) return "annihilates";
-    const saved = run.length - merged.length;
-    if (saved <= 0) return null;
-    return { from: first.slice(i).join(" ") + " + " + second.slice(0, j).join(" "), to: merged.join(" "), saved };
+    const a = first[first.length - 1], b = second[0];
+    if (a[0] !== b[0]) return null;
+    const net = (turns(a) + turns(b)) % 4;
+    if (net === 0) return "annihilates";
+    return { from: `${a} + ${b}`, to: pow(a[0], net), saved: 1 };
 }
 
 // The last pair doesn't set anything up, so it's solved with the best
@@ -456,8 +437,22 @@ function secondCands(s: State, q: PairId, wrist: number): SecondCand[] {
     const hit = secondPairMemo.get(key);
     if (hit) return hit;
     const inserts = INSERTS[q].filter((ins) => allowF || !/[Ff]/.test(ins.alg));
-    const cands = solveBoth(s, 150, { wrist, extra: 1 }).map((mis): SecondCand => {
-        const alg = toAlg(mis);
+    const searched = solveBoth(s, 150, { wrist, extra: 1 }).map(toAlg);
+    // Every insert (or AUF + insert) that solves it from this grip, even if
+    // longer than what the search returns -- the last pair prefers them.
+    for (const ins of inserts) {
+        for (const auf of ["", "U", "U'", "U2"]) {
+            const alg = (auf ? auf + " " : "") + ins.alg;
+            if (searched.includes(alg)) continue;
+            let st = s, w = wrist, n = 0, ok = true;
+            for (const mi of alg.split(" ").map(MI)) {
+                ok &&= countOk(n, mi, w);
+                st = applyMove(st, mi); w = wristAfter(w, mi); n = countAfter(n, mi);
+            }
+            if (ok && w !== 0 && pairDone(st, "F") && pairDone(st, "B") && fbDone(st)) searched.push(alg);
+        }
+    }
+    const cands = searched.map((alg): SecondCand => {
         let insert: Insert | null = null, rank = 1000;
         inserts.forEach((ins, i) => {
             if (insert) return;
@@ -484,7 +479,13 @@ function pickSecond(first: string[], cands: SecondCand[]): SecondPick | null {
         if (b === "annihilates") continue;
         scored.push({ cand, cancel: b, exec: cand.moves.length - (b ? b.saved : 0) });
     }
+    // The last pair doesn't set anything up, so a listed insert (straight in
+    // or after an AUF) beats anything else -- even something a move shorter,
+    // like a sledge that cancels into the first part. Only a 1-2 move
+    // freebie beats an insert.
+    const tier = (x: { cand: SecondCand; exec: number }) => (x.exec <= 2 ? 0 : x.cand.insert ? 1 : 2);
     scored.sort((x, y) =>
+        tier(x) - tier(y) || (tier(x) === 1 ? x.cand.rank - y.cand.rank : 0) ||
         x.exec - y.exec || x.cand.rank - y.cand.rank || x.cand.moves.length - y.cand.moves.length ||
         fbCount(x.cand.alg) - fbCount(y.cand.alg));
     if (scored.length === 0) return null;
@@ -540,18 +541,17 @@ export const SHOW_WITHIN = 1;
 const COMBO_CAP = 3000;
 const NEAR_BEST_CAP = 150;
 const NEAR_BEST_NODES = 60000; // per pair
-// Search slack for boundary cancellations. Usually they save 1 (R' + R' =
-// R2); saving 2 without the parts cancelling out (r + R M' = r2) is rare
-// enough not to widen every search for it.
+// Most a boundary cancellation can save (R' + R' = R2).
 const MAX_SAVED = 1;
 
 /** Was pair `q` solved (FB intact, no sandwich open) after some proper prefix of `seq`? */
 function solvedEarlier(start: State, seq: number[], q: PairId): boolean {
-    let s = start, trig = NO_TRIG;
+    let s = start, trig = NO_TRIG, wrist = WRIST_HOME;
     for (let i = 0; i < seq.length - 1; i++) {
         s = applyMove(s, seq[i]);
         trig = trigAfter(trig, seq[i]);
-        if (trig === NO_TRIG && pairDone(s, q) && fbDone(s)) return true;
+        wrist = wristAfter(wrist, seq[i]);
+        if (trig === NO_TRIG && wrist === WRIST_HOME && pairDone(s, q) && fbDone(s)) return true;
     }
     return false;
 }
@@ -596,14 +596,12 @@ export function analyze(start: State, opts: AnalyzeOptions = { allowF: true }): 
         if (pairDone(s, OTHER[p])) return null;
         const first = seq.map((mi) => MOVESET[mi]);
         // The pick only depends on the second pair's position + grip and on
-        // the first part's trailing same-axis moves (what can cancel).
-        const ax = axisOf(first[first.length - 1]);
-        let i = first.length;
-        while (i > 0 && axisOf(first[i - 1]) === ax) i--;
-        const pickKey = secondKey(s, OTHER[p], wrist) + "|" + first.slice(i).join(" ");
+        // the first part's last move (what can cancel).
+        const tail = first.slice(-1);
+        const pickKey = secondKey(s, OTHER[p], wrist) + "|" + tail[0];
         let pick = pickMemo.get(pickKey);
         if (pick === undefined) {
-            pick = pickSecond(first.slice(i), secondCands(s, OTHER[p], wrist));
+            pick = pickSecond(tail, secondCands(s, OTHER[p], wrist));
             pickMemo.set(pickKey, pick);
         }
         return pick ? { pick, total: seq.length + pick.exec } : null;
