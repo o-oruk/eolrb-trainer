@@ -36,8 +36,8 @@ function request(mode: SBMode, opts: AnalyzeOptions): Promise<SBCase> {
     }));
 }
 
-function requestBuilt(keys: CaseKey[]): Promise<BuiltCase> {
-    return send({ id: nextId++, kind: "built", keys }).then((r) => ({
+function requestBuilt(keys: CaseKey[], skipDoubleBuilt: boolean): Promise<BuiltCase> {
+    return send({ id: nextId++, kind: "built", keys, skipDoubleBuilt }).then((r) => ({
         cube: new CubieCube().apply(r.scramble), scramble: r.scramble, key: r.built!.key, options: r.built!.options,
     }));
 }
@@ -45,10 +45,10 @@ function requestBuilt(keys: CaseKey[]): Promise<BuiltCase> {
 let prefetchedBuilt: { key: string; promise: Promise<BuiltCase> } | null = null;
 
 /** Next built-pair case for these case types, prefetching the one after. */
-export function nextBuiltCase(keys: CaseKey[]): Promise<BuiltCase> {
-    const key = [...keys].sort().join(",");
-    const promise = prefetchedBuilt?.key === key ? prefetchedBuilt.promise : requestBuilt(keys);
-    prefetchedBuilt = { key, promise: promise.then(() => requestBuilt(keys)) };
+export function nextBuiltCase(keys: CaseKey[], skipDoubleBuilt: boolean): Promise<BuiltCase> {
+    const key = [...keys].sort().join(",") + ":" + skipDoubleBuilt;
+    const promise = prefetchedBuilt?.key === key ? prefetchedBuilt.promise : requestBuilt(keys, skipDoubleBuilt);
+    prefetchedBuilt = { key, promise: promise.then(() => requestBuilt(keys, skipDoubleBuilt)) };
     return promise;
 }
 

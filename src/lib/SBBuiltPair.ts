@@ -113,10 +113,21 @@ export function analyzeBuilt(cube: CubieCube, p: PairId): { key: CaseKey; option
  * R r U M one (re-checked after it's applied, since its centre fix can move
  * pieces).
  */
-export function generateBuiltCase(keys: CaseKey[]): BuiltCase {
+/** Is pair `q` also built: does some AUF + listed built-pair insertion put it in? */
+export function alsoBuilt(cube: CubieCube, q: PairId): boolean {
+    for (const alg of [...FIRST_INSERTIONS[q].oriented, ...FIRST_INSERTIONS[q].misoriented]) {
+        for (const auf of AUFS) {
+            const after = cube.apply(withAuf(auf, alg));
+            if (fbdrDone(after) && pairDone(after, q)) return true;
+        }
+    }
+    return false;
+}
+
+export function generateBuiltCase(keys: CaseKey[], skipDoubleBuilt = false): BuiltCase {
     init();
     const pool = keys.length ? keys : CASE_KEYS;
-    for (let tries = 0; tries < 200; tries++) {
+    for (let tries = 0; tries < 400; tries++) {
         const key = rand_choice(pool);
         const [p, type] = key.split("-") as [PairId, BuiltType];
         const q = OTHER[p];
@@ -136,6 +147,7 @@ export function generateBuiltCase(keys: CaseKey[]): BuiltCase {
         if (!fbdrDone(cube) || pairDone(cube, "F") || pairDone(cube, "B")) continue;
         const res = analyzeBuilt(cube, p);
         if (!res || res.key !== key || !res.options.some((o) => o.secondInsert)) continue;
+        if (skipDoubleBuilt && alsoBuilt(cube, q)) continue;
         return { cube, scramble, key, options: res.options };
     }
     throw new Error("couldn't generate a built-pair case");

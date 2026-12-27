@@ -15,8 +15,17 @@ import "../App.css";
 // with the multislot trainer (see SBPage).
 
 const PAGE_ID = "sb-built";
-const KEYS_STORAGE = "eolrb-trainer-sb-built-keys-v1";
-const ALL_KEYS: CaseKey[] = ["F-oriented", "F-misoriented", "B-oriented", "B-misoriented"];
+const FILTER_STORAGE = "eolrb-trainer-sb-built-filter-v1";
+type PairFilter = "both" | "F" | "B";
+type TypeFilter = "both" | "oriented" | "misoriented";
+type Filter = { pair: PairFilter; type: TypeFilter; skipDoubleBuilt: boolean };
+const DEFAULT_FILTER: Filter = { pair: "both", type: "both", skipDoubleBuilt: true };
+const PAIR_LABEL: Record<PairFilter, string> = { both: "Front + back", F: "Front only", B: "Back only" };
+const TYPE_LABEL: Record<TypeFilter, string> = { both: "Oriented + misoriented", oriented: "Oriented only", misoriented: "Misoriented only" };
+const keysFor = (f: Filter): CaseKey[] =>
+    (f.pair === "both" ? ["F", "B"] : [f.pair]).flatMap((p) =>
+        (f.type === "both" ? ["oriented", "misoriented"] : [f.type]).map((t) => `${p}-${t}` as CaseKey));
+const cycle = <T,>(xs: T[], x: T) => xs[(xs.indexOf(x) + 1) % xs.length];
 // Kept local (not imported from SBBuiltPair) so the solver only ships in the worker.
 const caseLabel = (k: CaseKey) => `${k[0] === "F" ? "Front" : "Back"} pair, built ${k.slice(2)}`;
 const VIEW_MASK = {
@@ -27,14 +36,10 @@ const VIEW_MASK = {
 const HINT_FACES = [Face.L, Face.B, Face.D];
 
 function SBBuiltPairTrainer({ pageTabs, variantToggle }: { pageTabs: ReactNode; variantToggle: ReactNode }) {
-    const [keys, setKeys] = useState<CaseKey[]>(() => {
-        const saved = loadJSON<CaseKey[] | null>(KEYS_STORAGE, null);
-        return saved ? saved.filter((k) => ALL_KEYS.includes(k)) : ALL_KEYS;
-    });
+    const [filter, setFilter] = useState<Filter>(() => ({ ...DEFAULT_FILTER, ...loadJSON<Partial<Filter>>(FILTER_STORAGE, {}) }));
     const [current, setCurrent] = useState<BuiltCase | null>(null);
     const [loading, setLoading] = useState(true);
     const [revealed, setRevealed] = useState(false);
-    const [casesOpen, setCasesOpen] = useState(false);
     const [prefs, setPrefs] = useState<Settings>(() => loadSettings());
     const [repCount, setRepCount] = useState<number>(() => loadRepCount(PAGE_ID));
     const requestSeq = useRef(0);
@@ -42,19 +47,14 @@ function SBBuiltPairTrainer({ pageTabs, variantToggle }: { pageTabs: ReactNode; 
     const facelet = useMemo(() => (current ? FaceletCube.from_cubie(current.cube, VIEW_MASK) : null), [current]);
     const colorScheme = useMemo(() => colorSchemeFor(prefs.topColor, prefs.frontColor), [prefs.topColor, prefs.frontColor]);
 
-    useEffect(() => saveJSON(KEYS_STORAGE, keys), [keys]);
+    useEffect(() => saveJSON(FILTER_STORAGE, filter), [filter]);
     useEffect(() => saveSettings(prefs), [prefs]);
     useEffect(() => saveRepCount(PAGE_ID, repCount), [repCount]);
 
-    const load = (k: CaseKey[] = keys) => {
+    const load = (f: Filter = filter) => {
         const seq = ++requestSeq.current;
-        if (k.length === 0) {
-            setCurrent(null);
-            setLoading(false);
-            return;
-        }
         setLoading(true);
-        nextBuiltCase(k).then((c) => {
+        nextBuiltCase(keysFor(f), f.skipDoubleBuilt).then((c) => {
             if (seq !== requestSeq.current) return;
             setCurrent(c);
             setRevealed(false);
@@ -63,11 +63,14 @@ function SBBuiltPairTrainer({ pageTabs, variantToggle }: { pageTabs: ReactNode; 
     };
     useEffect(() => load(), []);
 
-    const toggleKey = (k: CaseKey) => {
-        const next = keys.includes(k) ? keys.filter((x) => x !== k) : [...keys, k];
-        setKeys(next);
+    const changeFilter = (change: Partial<Filter>) => {
+        const next = { ...filter, ...change };
+        setFilter(next);
         load(next);
     };
+    const cyclePair = () => changeFilter({ pair: cycle<PairFilter>(["both", "F", "B"], filter.pair) });
+    const cycleType = () => changeFilter({ type: cycle<TypeFilter>(["both", "oriented", "misoriented"], filter.type) });
+    const toggleDouble = () => changeFilter({ skipDoubleBuilt: !filter.skipDoubleBuilt });
     const nextRep = () => {
         load();
         setRepCount((c) => c + 1);
@@ -83,10 +86,9 @@ function SBBuiltPairTrainer({ pageTabs, variantToggle }: { pageTabs: ReactNode; 
     };
     const setFrontColor = (frontColor: ColorLetter) => setPrefs((p) => ({ ...p, frontColor }));
 
-    // Space: reveal / next. H: cube. C: cases. Escape: close.
+    // Space: reveal / next. P: pair. O: orientation. D: double-built. H: cube. M: move count.
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
-            if (e.key === "Escape") { setCasesOpen(false); return; }
             const target = e.target as HTMLElement | null;
             const tag = target?.tagName;
             if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA" || target?.isContentEditable) return;
@@ -94,12 +96,14 @@ function SBBuiltPairTrainer({ pageTabs, variantToggle }: { pageTabs: ReactNode; 
             if (e.code === "Space") {
                 if (e.repeat) return;
                 e.preventDefault();
-                if (!current || loading || casesOpen) return;
+                if (!current || loading) return;
                 if (revealed) nextRep();
                 else setRevealed(true);
             } else if (e.code === "KeyH") toggleShowCube();
             else if (e.code === "KeyM") toggleShowMoveCount();
-            else if (e.code === "KeyC") setCasesOpen((v) => !v);
+            else if (e.code === "KeyP") cyclePair();
+            else if (e.code === "KeyO") cycleType();
+            else if (e.code === "KeyD") toggleDouble();
         };
         window.addEventListener("keydown", onKey);
         return () => window.removeEventListener("keydown", onKey);
@@ -119,9 +123,15 @@ function SBBuiltPairTrainer({ pageTabs, variantToggle }: { pageTabs: ReactNode; 
                     {pageTabs}
                     <div className="tab-divider" />
                     {variantToggle}
-                    <button className="settings-toggle sb-pill-mode" onClick={() => setCasesOpen(true)}>
-                        Cases: {keys.length}/{ALL_KEYS.length}
-                        <span className="chevron">&#9662;</span>
+                    <button className="settings-toggle sb-pill-mode" onClick={cyclePair} title="Which pair is built: front, back, or either (p)">
+                        {PAIR_LABEL[filter.pair]}
+                    </button>
+                    <button className="settings-toggle sb-pill-mode" onClick={cycleType} title="Built pair oriented, misoriented, or either (o)">
+                        {TYPE_LABEL[filter.type]}
+                    </button>
+                    <button className={`settings-toggle sb-pill-fb ${filter.skipDoubleBuilt ? "" : "on"}`} onClick={toggleDouble}
+                        title="Whether to deal cases where the other pair is also built at the start (d)">
+                        Both built: {filter.skipDoubleBuilt ? "skip" : "allow"}
                     </button>
                     <button className="settings-toggle pill-cube" onClick={toggleShowCube}>
                         {prefs.showCube ? "Hide cube" : "Show cube"}
@@ -135,7 +145,7 @@ function SBBuiltPairTrainer({ pageTabs, variantToggle }: { pageTabs: ReactNode; 
                         </button>
                     </div>
                 </div>
-                <p className="keybind-hint">space: reveal / next case &nbsp;·&nbsp; m: move count &nbsp;·&nbsp; c: cases &nbsp;·&nbsp; h: hide cube</p>
+                <p className="keybind-hint">space: reveal / next &nbsp;·&nbsp; p: pair &nbsp;·&nbsp; o: oriented &nbsp;·&nbsp; d: both built &nbsp;·&nbsp; m: move count &nbsp;·&nbsp; h: hide cube</p>
             </header>
 
             <main>
@@ -190,12 +200,8 @@ function SBBuiltPairTrainer({ pageTabs, variantToggle }: { pageTabs: ReactNode; 
                         </>
                     ) : (
                         <div className="card empty-state">
-                            <div className="card-label">{keys.length === 0 ? "No cases selected" : "Generating case…"}</div>
-                            {keys.length === 0 ? (
-                                <button className="primary" onClick={() => setCasesOpen(true)}>Choose cases</button>
-                            ) : (
-                                <p>The first one builds the solver tables, about a second.</p>
-                            )}
+                            <div className="card-label">Generating case…</div>
+                            <p>The first one builds the solver tables, about a second.</p>
                         </div>
                     )}
                 </div>
@@ -244,29 +250,6 @@ function SBBuiltPairTrainer({ pageTabs, variantToggle }: { pageTabs: ReactNode; 
                 </div>
             )}
 
-            {casesOpen && (
-                <div className="modal-backdrop" onClick={() => setCasesOpen(false)}>
-                    <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
-                        <div className="modal-header">
-                            <h2>Built pairs to train</h2>
-                            <button className="modal-close" onClick={() => setCasesOpen(false)} aria-label="Close">&times;</button>
-                        </div>
-                        <div className="modal-body">
-                            <div className="toggle-row">
-                                {ALL_KEYS.map((k) => (
-                                    <label key={k} className={`toggle-chip ${keys.includes(k) ? "on" : ""}`}>
-                                        <input type="checkbox" checked={keys.includes(k)} onChange={() => toggleKey(k)} />
-                                        <span className="chip-label">{caseLabel(k)}</span>
-                                    </label>
-                                ))}
-                            </div>
-                        </div>
-                        <div className="modal-footer">
-                            <button className="primary" onClick={() => setCasesOpen(false)}>Done</button>
-                        </div>
-                    </div>
-                </div>
-            )}
         </div>
     );
 }

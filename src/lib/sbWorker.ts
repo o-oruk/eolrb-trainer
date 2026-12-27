@@ -7,12 +7,12 @@ import { generateBuiltCase, type CaseKey } from "./SBBuiltPair";
 // scramble (CubieCube instances don't survive postMessage).
 
 export type SBRequest = { id: number; mode: SBMode; opts: AnalyzeOptions };
-export type BuiltRequest = { id: number; kind: "built"; keys: CaseKey[] };
+export type BuiltRequest = { id: number; kind: "built"; keys: CaseKey[]; skipDoubleBuilt: boolean };
 
 self.onmessage = (e: MessageEvent<SBRequest | BuiltRequest>) => {
     const msg = e.data;
     if ("kind" in msg && msg.kind === "built") {
-        const c = generateBuiltCase(msg.keys);
+        const c = generateBuiltCase(msg.keys, msg.skipDoubleBuilt);
         self.postMessage({ id: msg.id, scramble: c.scramble, built: { key: c.key, options: c.options } });
         return;
     }

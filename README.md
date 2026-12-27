@@ -66,7 +66,7 @@ insert it so the other pair is left as an AUF + one of the listed inserts.
 Every case has at least one insertion that leaves a listed insert. Reveal
 shows every insertion (with its AUF), what the other pair takes after it,
 and the move count with any cancellation where the two meet. Pick which of
-the four built-pair cases to drill under Cases.
+front or back pair, oriented or misoriented, and whether to skip cases where the other pair is also built (on by default).
 
 ## Development
 
