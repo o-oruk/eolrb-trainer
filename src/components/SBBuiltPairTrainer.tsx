@@ -73,6 +73,7 @@ function SBBuiltPairTrainer({ pageTabs, variantToggle }: { pageTabs: ReactNode; 
         setRepCount((c) => c + 1);
     };
     const toggleShowCube = () => setPrefs((p) => ({ ...p, showCube: !p.showCube }));
+    const toggleShowMoveCount = () => setPrefs((p) => ({ ...p, showMoveCount: !p.showMoveCount }));
     const setTopColor = (top: ColorLetter) => {
         setPrefs((p) => {
             const validFronts = validFrontsFor(top);
@@ -97,6 +98,7 @@ function SBBuiltPairTrainer({ pageTabs, variantToggle }: { pageTabs: ReactNode; 
                 if (revealed) nextRep();
                 else setRevealed(true);
             } else if (e.code === "KeyH") toggleShowCube();
+            else if (e.code === "KeyM") toggleShowMoveCount();
             else if (e.code === "KeyC") setCasesOpen((v) => !v);
         };
         window.addEventListener("keydown", onKey);
@@ -105,6 +107,8 @@ function SBBuiltPairTrainer({ pageTabs, variantToggle }: { pageTabs: ReactNode; 
 
     const opts = current?.options ?? [];
     const good = opts.filter((o) => o.secondInsert);
+    // Best total among insertions that leave a listed insert.
+    const bestTotal = good.length ? Math.min(...good.map((o) => o.total)) : null;
 
     return (
         <div id="page">
@@ -131,7 +135,7 @@ function SBBuiltPairTrainer({ pageTabs, variantToggle }: { pageTabs: ReactNode; 
                         </button>
                     </div>
                 </div>
-                <p className="keybind-hint">space: reveal / next case &nbsp;·&nbsp; c: cases &nbsp;·&nbsp; h: hide cube</p>
+                <p className="keybind-hint">space: reveal / next case &nbsp;·&nbsp; m: move count &nbsp;·&nbsp; c: cases &nbsp;·&nbsp; h: hide cube</p>
             </header>
 
             <main>
@@ -171,6 +175,17 @@ function SBBuiltPairTrainer({ pageTabs, variantToggle }: { pageTabs: ReactNode; 
                             <div className="card">
                                 <div className="card-label">Scramble {loading && <span className="sb-loading">· generating next…</span>}</div>
                                 <div className="scramble">{current.scramble}</div>
+                            </div>
+                            <div className="stat-row">
+                                <label className="stat-toggle">
+                                    <input type="checkbox" checked={prefs.showMoveCount} onChange={toggleShowMoveCount} />
+                                    <span className="stat-label">Target (insert → insert)</span>
+                                </label>
+                                {prefs.showMoveCount ? (
+                                    <span className="stat-value">{bestTotal}</span>
+                                ) : (
+                                    <span className="stat-value stat-value-hidden">hidden</span>
+                                )}
                             </div>
                         </>
                     ) : (
