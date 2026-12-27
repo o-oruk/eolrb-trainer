@@ -23,15 +23,14 @@ it shows:
   marked;
 - any shorter solves that finish both pairs at once.
 
-The last pair is solved with one of these inserts, after an AUF if needed:
-`R U' R'`, `F' U F`, `R U R'`, `F' U' F`, `r U r'`, `F R' F' R`, `R' F R F'`,
-`r U' R'` or `R U2 R'` for the front pair, and `R' U2 R`, `R' U R`, `r' U' R`,
-`R' U' R`, `f R f'` or `r' U R` for the back pair. When several fit, the
-shortest wins, then the earlier one in the list. A route counts as setting up
-the second pair if its last pair is one of these, or a 1-2 move freebie.
+The last pair uses the best insert for its case whenever one fits:
+`r U R'`, `R U' R'`, `R U R'`, `F' U' F` or `r U' R'` for the front pair, and
+`r' U' R`, `R' U2 R` (or `R' U R` when it goes straight in with no AUF),
+`R' U' R`, `f R f'` or `r' U r` for the back pair. A route only counts as
+setting up a 3-mover if its last pair is one of these, with no AUF.
 
 There are two modes: fully random states, or only states where a best route
-sets up one of those inserts. Moves are R r U M, plus F only as F ... F' sandwiches
+sets up a 3-mover. Moves are R r U M, plus F only as F ... F' sandwiches
 with 1-3 moves inside (`F' U' F`, `R' F R F'`, `F' R' U' R F`), and wide f
 only as the `f R f'` trigger. You can switch F moves off.
 

@@ -25,7 +25,7 @@ const ROUTES_SHOWN = 12;
 type SBPrefs = { mode: SBMode; allowF: boolean };
 const DEFAULT_PREFS: SBPrefs = { mode: "random", allowF: true };
 
-const MODE_LABEL: Record<SBMode, string> = { random: "Random states", "3mover": "Insert setups" };
+const MODE_LABEL: Record<SBMode, string> = { random: "Random states", "3mover": "3-mover setups" };
 
 // Kept local (rather than imported from SBMultislot) so the solver itself
 // is only bundled into the worker, not the main page.
@@ -34,7 +34,7 @@ const pairLabel = (p: PairId) => (p === "F" ? "Front" : "Back");
 
 function RouteRow({ c, best }: { c: Combo; best: number }) {
     const ins = c.secondInsert;
-    const badge = c.setsUp ? (ins ? "insert" : "free pair") : null;
+    const badge = c.setsUp ? (c.secondLen === 3 ? "3-mover" : "free pair") : null;
     return (
         <li className={`sb-route ${c.total === best ? "sb-best" : ""}`}>
             <div className="sb-route-main">
@@ -164,7 +164,7 @@ function SBMultislotTrainer({ pageTabs }: { pageTabs: ReactNode }) {
                 <div className="header-actions">
                     {pageTabs}
                     <div className="tab-divider" />
-                    <button className="settings-toggle sb-pill-mode" onClick={toggleMode} title="Random: any FB + DR state. Insert setups: only states where a best route leaves the second pair as one of the listed inserts, after an AUF if needed (or a 1-2 move freebie).">
+                    <button className="settings-toggle sb-pill-mode" onClick={toggleMode} title="Random: any FB + DR state. 3-mover setups: only states where a best route leaves the second pair as one of the listed 3-move inserts (or a 1-2 move freebie).">
                         {MODE_LABEL[sbPrefs.mode]}
                     </button>
                     <button className="settings-toggle sb-pill-fb" onClick={toggleF} title="Allow F / f sandwiches (F' U' F, sledgehammer, f R f', ...) or R r U M only">

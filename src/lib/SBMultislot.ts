@@ -396,31 +396,26 @@ function boundary(first: string[], second: string[]): Cancel | null | "annihilat
     return { from: `${a} + ${b}`, to: pow(a[0], net), saved: 1 };
 }
 
-// The last pair doesn't set anything up, so it's solved with one of these
-// inserts (after an AUF if needed) whenever one fits. Several can solve the
-// same case (R' F R F' goes in where R U' R' needs a U first); the shortest
-// wins, then the earlier in the list -- so a built, oriented front pair gets
-// (AUF +) R U' R' rather than the sledge, and with an AUF R' U2 R beats
-// R' U R.
+// The last pair doesn't set anything up, so it's solved with the best
+// insert for its case where one fits -- several 3-movers can solve the same
+// case, and some are better than others. In preference order per pair. For
+// a built, oriented back pair R' U2 R beats R' U R, so with an AUF needed it
+// wins; R' U R only when it goes in directly with no AUF.
 export const INSERTS: Record<PairId, { alg: string; label: string }[]> = {
     F: [
+        { alg: "r U R'", label: "built, misoriented" },
         { alg: "R U' R'", label: "built, oriented" },
-        { alg: "F' U F", label: "built, misoriented" },
         { alg: "R U R'", label: "split, oriented" },
         { alg: "F' U' F", label: "split, misoriented" },
-        { alg: "r U r'", label: "built, misoriented" },
-        { alg: "F R' F' R", label: "built, misoriented" },
-        { alg: "R' F R F'", label: "built, oriented" },
         { alg: "r U' R'", label: "edge in DF, corner on top" },
-        { alg: "R U2 R'", label: "built, oriented" },
     ],
     B: [
+        { alg: "r' U' R", label: "built, misoriented" },
         { alg: "R' U2 R", label: "built, oriented" },
         { alg: "R' U R", label: "built, oriented" },
-        { alg: "r' U' R", label: "built, misoriented" },
         { alg: "R' U' R", label: "split, oriented" },
         { alg: "f R f'", label: "split, misoriented" },
-        { alg: "r' U R", label: "edge in DB, corner on top" },
+        { alg: "r' U r", label: "edge in DB, corner on top" },
     ],
 };
 
@@ -461,8 +456,9 @@ function secondCands(s: State, q: PairId, wrist: number): SecondCand[] {
         let insert: Insert | null = null, rank = 1000;
         inserts.forEach((ins, i) => {
             if (insert) return;
-            for (const auf of ["", "U", "U'", "U2"]) {
-                if (alg === (auf ? auf + " " : "") + ins.alg) { insert = { label: ins.label, auf }; rank = i; }
+            if (alg === ins.alg) { insert = { label: ins.label, auf: "" }; rank = i; }
+            for (const auf of ["U", "U'", "U2"]) {
+                if (alg === auf + " " + ins.alg) { insert = { label: ins.label, auf }; rank = 100 + i; }
             }
         });
         return { moves: alg.split(" "), alg, insert, rank };
@@ -483,14 +479,15 @@ function pickSecond(first: string[], cands: SecondCand[]): SecondPick | null {
         if (b === "annihilates") continue;
         scored.push({ cand, cancel: b, exec: cand.moves.length - (b ? b.saved : 0) });
     }
-    // The last pair doesn't set anything up, so a listed insert (after an
-    // AUF if needed) beats anything else, even something a move shorter.
-    // Only a 1-2 move freebie beats an insert. Among inserts: shortest, then
-    // list order.
+    // The last pair doesn't set anything up, so a listed insert (straight in
+    // or after an AUF) beats anything else -- even something a move shorter,
+    // like a sledge that cancels into the first part. Only a 1-2 move
+    // freebie beats an insert.
     const tier = (x: { cand: SecondCand; exec: number }) => (x.exec <= 2 ? 0 : x.cand.insert ? 1 : 2);
     scored.sort((x, y) =>
-        tier(x) - tier(y) || x.exec - y.exec || x.cand.rank - y.cand.rank ||
-        x.cand.moves.length - y.cand.moves.length || fbCount(x.cand.alg) - fbCount(y.cand.alg));
+        tier(x) - tier(y) || (tier(x) === 1 ? x.cand.rank - y.cand.rank : 0) ||
+        x.exec - y.exec || x.cand.rank - y.cand.rank || x.cand.moves.length - y.cand.moves.length ||
+        fbCount(x.cand.alg) - fbCount(y.cand.alg));
     if (scored.length === 0) return null;
     const top = scored[0];
     best = {
@@ -514,8 +511,8 @@ export type Combo = {
     secondAlts: string[]; // other equally short second-pair solves (when no insert fits)
     secondLen: number;
     cancel: Cancel | null; // moves that merge where the two parts meet
-    // The route sets up the second pair: one of the INSERTS (after an AUF if
-    // needed), or a 1-2 move freebie.
+    // The route sets up the second pair: one of the INSERTS straight in (no
+    // AUF), or a 1-2 move freebie.
     setsUp: boolean;
     total: number; // executed moves (cancellations counted)
     // Same route with different R/r choices or extra M turns ("first | second").
@@ -665,7 +662,7 @@ export function analyze(start: State, opts: AnalyzeOptions = { allowF: true }): 
                     secondAlts: alts,
                     secondLen: len,
                     cancel,
-                    setsUp: r.pick.exec <= 2 || cand.insert !== null,
+                    setsUp: len <= 2 || (len === 3 && cand.insert !== null && cand.insert.auf === ""),
                     total: r.total,
                 });
                 return ++added >= cap;
