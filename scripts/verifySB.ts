@@ -15,7 +15,7 @@ import { generateCase, init, setsUp3Mover, INSERTS, type Combo } from "../src/li
 //  - totals count executed moves: only the same move letter merges at the
 //    boundary (checked against the cube by brute force);
 //  - the second pair uses the preferred insert whenever one fits at the
-//    optimal length; 3-mover mode only deals 3-mover setups.
+//    optimal length; insert-setup mode only deals insert setups.
 //
 //   npx tsx scripts/verifySB.ts
 
@@ -157,26 +157,25 @@ for (let i = 0; i < N; i++) {
     check(k, k.first, k.second);
     for (const v of k.variants) { const [f, s] = v.split(" | "); check(k, f, s); }
     const afterFirst = c.cube.apply(k.first);
-    // Preferred insert: if any insert (straight in, by preference; else after
-    // an AUF, by preference) solves the second pair from home grip under the
-    // shape rules, it must be the one shown -- unless the shown solve is a
-    // 1-2 move freebie.
+    // Preferred insert: if any insert (after any AUF) solves the second pair
+    // from home grip under the shape rules, the shown one must be the
+    // shortest executed such insert, ties by list order -- unless the shown
+    // solve is a 1-2 move freebie.
     const q = k.firstPair === "F" ? "B" : "F";
     const ins = INSERTS[q].filter((x) => allowF || !/[Ff]/.test(x.alg));
     const fits = (m: string) => sbDone(afterFirst.apply(m)) && wristAfter(m) >= 0 && partShapeOk(m, 1) &&
       boundarySaved(k.first, m) < 2;
-    let expect: string | null = ins.map((x) => x.alg).find(fits) ?? null;
-    if (!expect) {
-      outer: for (const x of ins) for (const auf of ["U", "U'", "U2"]) {
-        const m = auf + " " + x.alg;
-        if (fits(m)) { expect = m; break outer; }
-      }
+    let expect: string | null = null, expectExec = Infinity;
+    for (const x of ins) for (const auf of ["", "U", "U'", "U2"]) {
+      const m = (auf ? auf + " " : "") + x.alg;
+      const ex = moves(m).length - boundarySaved(k.first, m);
+      if (ex < expectExec && fits(m)) { expect = m; expectExec = ex; }
     }
     if (expect !== null && k.total - k.firstLen <= 2 && !k.secondInsert) expect = null; // freebie wins
     if (expect !== null && k.second !== expect) fail("preferred insert not used", { first: k.first, second: k.second, expect });
     if (expect === null && k.secondInsert) fail("insert claimed but none fits", k);
     if (k.secondInsert) { insertUses++; insertSeen.add(q + ":" + k.second.replace(/^U['2]? /, "")); }
-    if (k.setsUp !== (k.secondLen <= 2 || (k.secondLen === 3 && expect !== null && !expect.startsWith("U")))) fail("setsUp wrong", k);
+    if (k.setsUp !== (k.total - k.firstLen <= 2 || expect !== null)) fail("setsUp wrong", k);
   }
   for (const tg of a.together) {
     if (!sbDone(c.cube.apply(tg.alg)) || tg.len > a.best || !sandwichOk(tg.alg) || !noRegrip(tg.alg)) fail("together alg bad", tg);
