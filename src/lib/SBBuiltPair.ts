@@ -113,15 +113,19 @@ export function analyzeBuilt(cube: CubieCube, p: PairId): { key: CaseKey; option
  * R r U M one (re-checked after it's applied, since its centre fix can move
  * pieces).
  */
-/** Is pair `q` also built: does some AUF + listed built-pair insertion put it in? */
+// Whole-cube rotations: corner + edge form a connected F2L pair exactly when
+// one of these carries both to their solved spots, wherever they are.
+const ROTATIONS = ["", "x", "x2", "x'", "z", "z'"].flatMap((a) =>
+    ["", "y", "y2", "y'"].map((b) => [a, b].filter(Boolean).join(" ")));
+const PAIR_PIECES: Record<PairId, [number, number]> = { F: [7, 11], B: [6, 10] };
+
+/** Is pair `q`'s corner and edge connected as an F2L pair, anywhere on the cube? */
 export function alsoBuilt(cube: CubieCube, q: PairId): boolean {
-    for (const alg of [...FIRST_INSERTIONS[q].oriented, ...FIRST_INSERTIONS[q].misoriented]) {
-        for (const auf of AUFS) {
-            const after = cube.apply(withAuf(auf, alg));
-            if (fbdrDone(after) && pairDone(after, q)) return true;
-        }
-    }
-    return false;
+    const [ci, ei] = PAIR_PIECES[q];
+    return ROTATIONS.some((r) => {
+        const c = r ? cube.apply(r) : cube;
+        return c.cp[ci] === ci && c.co[ci] === 0 && c.ep[ei] === ei && c.eo[ei] === 0;
+    });
 }
 
 export function generateBuiltCase(keys: CaseKey[], skipDoubleBuilt = false): BuiltCase {
