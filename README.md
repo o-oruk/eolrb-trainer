@@ -19,7 +19,7 @@ it shows:
 
 - the best pair-then-pair total, compared with "greedy" (shortest first
   pair, then the best follow-up);
-- the best routes, with the first and second parts split out and 3-movers
+- the best routes, with the first and second parts split out and inserts
   marked;
 - any shorter solves that finish both pairs at once.
 
@@ -83,8 +83,8 @@ Checks the SB multislot trainer with checkers written separately from the
 engine: scrambles are R r U M only and leave first block + DR solved with
 neither pair in; every route and variant really solves both pairs; and the
 move rules hold (no B moves, F/f only as sandwiches, no regrips). Also checks
-that the preferred insert is used whenever one fits, and that 3-mover mode
-only deals 3-mover setups.
+that the preferred insert is used whenever one fits, and that insert-setup mode
+only deals insert setups.
 
 ## Deployment
 
